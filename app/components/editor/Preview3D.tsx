@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEditorStore } from '../../stores/editorStore';
 import { Button } from '@components/ui/button';
 import { ButtonGroup } from '@components/ui/button-group';
@@ -10,7 +10,8 @@ import {
 } from '@components/ui/tooltip';
 import { Popover, PopoverContent, PopoverTrigger } from '@components/ui/popover';
 import { Eye, EyeOff, RotateCcw, Pause, ZoomIn, ZoomOut, RotateCw, PersonStanding, Footprints, Camera } from 'lucide-react';
-import { Preview3DCanvas, DEFAULT_PART_VISIBILITY, BODY_PART_KEYS, type Capture3D, type PartVisibility } from './Preview3D.client';
+import { Preview3DCanvas, DEFAULT_PART_VISIBILITY, BODY_PART_KEYS, type BackItem, type Capture3D, type PartVisibility } from './Preview3D.client';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@components/ui/select';
 import { downloadBlob } from '@lib/skinRenderer';
 import { PartVisibilityPicker } from './PartVisibilityPicker';
 import { PosePicker } from './PosePicker';
@@ -32,6 +33,11 @@ export function Preview3D() {
   const [resetKey, setResetKey] = useState(0);
   const [partVisibility, setPartVisibility] = useState<PartVisibility>(DEFAULT_PART_VISIBILITY);
   const [pose, setPose] = useState<Pose>(DEFAULT_POSE);
+  // 背中に着けるもの。選ぶまでは、マントの編集中ならマント、スキンの編集中ならなし
+  const editorMode = useEditorStore((state) => state.editorMode);
+  const [backChoice, setBackChoice] = useState<BackItem | null>(null);
+  useEffect(() => setBackChoice(null), [editorMode]);
+  const back: BackItem = backChoice ?? (editorMode === 'cape' ? 'cape' : 'none');
   const captureRef = useRef<Capture3D | null>(null);
 
   // いまの視点・ポーズ・表示パーツのまま PNG で保存する
@@ -155,6 +161,16 @@ export function Preview3D() {
                 <PosePicker pose={pose} onChange={setPose} />
               </PopoverContent>
             </Popover>
+            <Select value={back} onValueChange={(v) => setBackChoice(v as BackItem)}>
+              <SelectTrigger className="h-8 w-[6.5rem] text-xs" aria-label="背中に着けるもの">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none" className="text-xs">背中: なし</SelectItem>
+                <SelectItem value="cape" className="text-xs">マント</SelectItem>
+                <SelectItem value="elytra" className="text-xs">エリトラ</SelectItem>
+              </SelectContent>
+            </Select>
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="outline" size="sm" onClick={handleSaveImage} aria-label="画像で保存">
@@ -190,6 +206,7 @@ export function Preview3D() {
           onZoomChange={setZoom}
           resetKey={resetKey}
           partVisibility={partVisibility}
+          back={back}
           pose={pose}
           captureRef={captureRef}
         />

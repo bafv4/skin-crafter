@@ -1,4 +1,4 @@
-import { useRef, useEffect, useMemo, type MutableRefObject, type ReactNode } from 'react';
+import { useRef, useEffect, useMemo, useState, type MutableRefObject, type ReactNode } from 'react';
 import { Canvas, useFrame, useThree, invalidate } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
@@ -6,6 +6,8 @@ import { useEditorStore } from '../../stores/editorStore';
 import { SKIN_WIDTH, SKIN_HEIGHT, type ModelType, type RGBA } from '../../types/editor';
 import { DEFAULT_POSE, poseToRotation, type Pose, type PosePartKey } from '../../lib/pose';
 import { canvasToBlob } from '../../lib/skinRenderer';
+import { useCapeStore } from '../../stores/capeStore';
+import type { CapeTexture } from '../../lib/cape';
 
 // Body parts that can be toggled individually in the 3D preview
 export type BodyPartKey = 'head' | 'body' | 'rightArm' | 'leftArm' | 'rightLeg' | 'leftLeg';
@@ -139,8 +141,11 @@ export function createSkinGeometry(
   width: number,
   height: number,
   depth: number,
-  uvMap: UvMap
+  uvMap: UvMap,
+  // UV の基準になるテクスチャの大きさ（スキンは 64×64、マントは 64×32。実際の解像度に関係なく基準の値）
+  textureSize: [number, number] = [SKIN_WIDTH, SKIN_HEIGHT]
 ) {
+  const [textureWidth, textureHeight] = textureSize;
   const geometry = new THREE.BoxGeometry(width, height, depth);
   const uvAttribute = geometry.getAttribute('uv');
 
@@ -150,10 +155,10 @@ export function createSkinGeometry(
   // UV をテクセル境界ちょうどにすると、面の端で浮動小数点誤差により隣のテクセル
   // （透明や別パーツの色）が拾われ、細い線が出る。わずかに内側へ寄せて防ぐ
   const toFaceUVs = (x: number, y: number, w: number, h: number): [number, number][] => {
-    const u1 = (x + UV_INSET) / SKIN_WIDTH;
-    const u2 = (x + w - UV_INSET) / SKIN_WIDTH;
-    const v1 = 1 - (y + h - UV_INSET) / SKIN_HEIGHT; // bottom in UV
-    const v2 = 1 - (y + UV_INSET) / SKIN_HEIGHT;     // top in UV
+    const u1 = (x + UV_INSET) / textureWidth;
+    const u2 = (x + w - UV_INSET) / textureWidth;
+    const v1 = 1 - (y + h - UV_INSET) / textureHeight; // bottom in UV
+    const v2 = 1 - (y + UV_INSET) / textureHeight;     // top in UV
     return [
       [u1, v1], // 0: bottom-left
       [u2, v1], // 1: bottom-right
@@ -381,12 +386,136 @@ function armUvMaps(w: number): Record<'rightArmUvMap' | 'rightArmLayer2UvMap' | 
   };
 }
 
+// 背中に着けるもの（3D プレビュー）
+export type BackItem = 'none' | 'cape' | 'elytra';
+
+// マントのテクスチャ（マントのストアの内容。上下を反転して DataTexture にする）
+function buildCapeTexture(cape: CapeTexture): THREE.DataTexture {
+  const data = new Uint8Array(cape.width * cape.height * 4);
+  const row = cape.width * 4;
+  for (let y = 0; y < cape.height; y++) {
+    data.set(cape.data.subarray((cape.height - 1 - y) * row, (cape.height - y) * row), y * row);
+  }
+  const tex = new THREE.DataTexture(data, cape.width, cape.height, THREE.RGBAFormat);
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function useCapeTexture(): THREE.DataTexture {
+  // 描画中（ドラッグ中）は更新せず、確定したとき（履歴が変わったとき）・マントが置き換わったときに作り直す。
+  // 4096×2048 のマントでは 1 回の作り直しで 32MB をコピーして GPU に送るため、描画のたびに行うと重い
+  const cape = useCapeStore((state) => state.cape);
+  const history = useCapeStore((state) => state.history);
+  const historyIndex = useCapeStore((state) => state.historyIndex);
+  const [texture, setTexture] = useState(() => buildCapeTexture(useCapeStore.getState().cape));
+  useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      setTexture(buildCapeTexture(useCapeStore.getState().cape));
+      invalidate();
+    });
+    return () => cancelAnimationFrame(id);
+  }, [cape, history, historyIndex]);
+  useEffect(() => () => texture.dispose(), [texture]);
+  return texture;
+}
+
+// マント（10×16×1 の箱、展開図の左上 (0,0)）。Minecraft と同じく 180° 回して、
+// 外側の面 (1,1) が後ろから見えるようにする
+const CAPE_UV: UvMap = {
+  front: [1, 1, 10, 16],
+  back: [12, 1, 10, 16],
+  right: [0, 1, 1, 16],
+  left: [11, 1, 1, 16],
+  top: [1, 0, 10, 1],
+  bottom: [11, 0, 10, 1],
+};
+const CAPE_SIZE: [number, number, number] = [10 / 8, 16 / 8, 1 / 8];
+// 背中から少し離れるように、上端を軸に後ろへ傾ける（ラジアン）
+const CAPE_TILT = 0.1;
+const BODY_BACK_Z = -BODY_SIZE[2] / 2;
+
+// エリトラ（10×20×2 の箱、展開図の左上 (22,0)、各方向に 1px ふくらませる）。
+// Minecraft の ElytraModel の左の翼（肩の後ろ、x=5px を軸に X・Z 軸まわりに 15°）を
+// このシーンの座標（Minecraft の座標を X 軸まわりに 180° 回したもの）に直し、右の翼は左右反転して使う
+const ELYTRA_UV: UvMap = {
+  front: [24, 2, 10, 20],
+  back: [36, 2, 10, 20],
+  right: [22, 2, 2, 20],
+  left: [34, 2, 2, 20],
+  top: [24, 0, 10, 2],
+  bottom: [34, 0, 10, 2],
+};
+const ELYTRA_INFLATE = 2 / 8;
+const ELYTRA_SIZE: [number, number, number] = [10 / 8 + ELYTRA_INFLATE, 20 / 8 + ELYTRA_INFLATE, 2 / 8 + ELYTRA_INFLATE];
+const ELYTRA_ANGLE = 0.2617994;
+
+function TexturedBox({ size, uvMap, texture, position, rotation }: {
+  size: [number, number, number];
+  uvMap: UvMap;
+  texture: THREE.Texture;
+  position: [number, number, number];
+  rotation?: [number, number, number];
+}) {
+  const geometry = useMemo(
+    () => createSkinGeometry(size[0], size[1], size[2], uvMap, [64, 32]),
+    [size, uvMap]
+  );
+  useEffect(() => () => geometry.dispose(), [geometry]);
+  return (
+    <mesh geometry={geometry} position={position} rotation={rotation}>
+      <meshBasicMaterial map={texture} transparent alphaTest={0.1} side={THREE.DoubleSide} />
+    </mesh>
+  );
+}
+
+function BackAccessory({ item }: { item: BackItem }) {
+  const texture = useCapeTexture();
+  useEffect(() => {
+    invalidate();
+  }, [item]);
+
+  if (item === 'cape') {
+    return (
+      <group position={[0, BODY_TOP, BODY_BACK_Z]} rotation={[CAPE_TILT, 0, 0]}>
+        <TexturedBox
+          size={CAPE_SIZE}
+          uvMap={CAPE_UV}
+          texture={texture}
+          position={[0, -CAPE_SIZE[1] / 2, -CAPE_SIZE[2] / 2]}
+          rotation={[0, Math.PI, 0]}
+        />
+      </group>
+    );
+  }
+  if (item === 'elytra') {
+    // 左の翼。軸は背中の面（Minecraft では体の中心から 2px 後ろ）・胴体の上端・中心から 5px 左
+    const wing = (
+      <group position={[5 / 8, BODY_TOP, BODY_BACK_Z]} rotation={new THREE.Euler(ELYTRA_ANGLE, 0, ELYTRA_ANGLE, 'ZYX')}>
+        <TexturedBox size={ELYTRA_SIZE} uvMap={ELYTRA_UV} texture={texture} position={[-5 / 8, -10 / 8, -1 / 8]} />
+      </group>
+    );
+    return (
+      <>
+        {wing}
+        <group scale={[-1, 1, 1]}>{wing}</group>
+      </>
+    );
+  }
+  return null;
+}
+
 // Minecraft character model
-function MinecraftCharacter({ modelType, autoRotate, partVisibility, pose }: {
+function MinecraftCharacter({ modelType, autoRotate, partVisibility, pose, back }: {
   modelType: ModelType;
   autoRotate: boolean;
   partVisibility: PartVisibility;
   pose: Pose;
+  back: BackItem;
 }) {
   const texture = useSkinTexture();
   const showLayer2 = useEditorStore((state) => state.showLayer2);
@@ -496,15 +625,19 @@ function MinecraftCharacter({ modelType, autoRotate, partVisibility, pose }: {
         {...partProps('leftLeg')}
       />
       </Joint>
+
+      {/* 背中（マント・エリトラ）。胴体と一緒に回る */}
+      {back !== 'none' && <BackAccessory item={back} />}
     </group>
   );
 }
 
 // Scene setup
-function Scene({ autoRotate, zoom, onZoomChange, resetKey, partVisibility, pose }: {
+function Scene({ autoRotate, zoom, onZoomChange, resetKey, partVisibility, pose, back }: {
   autoRotate: boolean;
   partVisibility: PartVisibility;
   pose: Pose;
+  back: BackItem;
   zoom: number;
   onZoomChange?: (zoom: number) => void;
   resetKey: number;
@@ -565,7 +698,7 @@ function Scene({ autoRotate, zoom, onZoomChange, resetKey, partVisibility, pose 
 
   return (
     <>
-      <MinecraftCharacter modelType={modelType} autoRotate={autoRotate} partVisibility={partVisibility} pose={pose} />
+      <MinecraftCharacter modelType={modelType} autoRotate={autoRotate} partVisibility={partVisibility} pose={pose} back={back} />
       <OrbitControls
         ref={controlsRef}
         enablePan={true}
@@ -644,6 +777,7 @@ export function Preview3DCanvas({
   resetKey = 0,
   partVisibility,
   pose = DEFAULT_POSE,
+  back = 'none',
   captureRef,
 }: {
   autoRotate?: boolean;
@@ -652,6 +786,7 @@ export function Preview3DCanvas({
   resetKey?: number;
   partVisibility: PartVisibility;
   pose?: Pose;
+  back?: BackItem;
   captureRef?: MutableRefObject<Capture3D | null>;
 }) {
   return (
@@ -663,7 +798,7 @@ export function Preview3DCanvas({
     >
       <RenderController autoRotate={autoRotate} />
       {captureRef && <CaptureBridge captureRef={captureRef} />}
-      <Scene autoRotate={autoRotate} zoom={zoom} onZoomChange={onZoomChange} resetKey={resetKey} partVisibility={partVisibility} pose={pose} />
+      <Scene autoRotate={autoRotate} zoom={zoom} onZoomChange={onZoomChange} resetKey={resetKey} partVisibility={partVisibility} pose={pose} back={back} />
     </Canvas>
   );
 }

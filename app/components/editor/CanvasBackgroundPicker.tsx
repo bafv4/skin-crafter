@@ -33,12 +33,17 @@ function isSame(a: CanvasBackground, b: CanvasBackground): boolean {
   return false;
 }
 
+// 背景を CSS で表す（マントのキャンバスなど、要素の背景として敷く場合に使う）
+export function canvasBackgroundStyle(background: CanvasBackground): React.CSSProperties {
+  return background.type === 'checker' ? checkerStyle(background.variant) : { backgroundColor: background.color };
+}
+
 // 背景の見本（ボタン内アイコン用にも使う）
 function CanvasBackgroundSwatch({ background, className }: { background: CanvasBackground; className?: string }) {
   return (
     <span
       className={cn('inline-block rounded-sm border border-border', className)}
-      style={background.type === 'checker' ? checkerStyle(background.variant) : { backgroundColor: background.color }}
+      style={canvasBackgroundStyle(background)}
     />
   );
 }

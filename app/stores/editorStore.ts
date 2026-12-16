@@ -5,6 +5,7 @@ import {
   type LayerGroup,
   type LayerType,
   type ToolType,
+  type EditorMode,
   type ModelType,
   type ThemeType,
   type HistoryEntry,
@@ -110,6 +111,9 @@ interface EditorState {
   // Direct drawing color
   drawingColor: RGBA;
 
+  // 編集対象（スキンかマントか）。保存しない
+  editorMode: EditorMode;
+
   // Settings
   modelType: ModelType;
   showLayer2: boolean;
@@ -166,6 +170,8 @@ interface EditorState {
   toggleLayerGroupVisibility: (groupId: string) => void;
   reorderLayerGroup: (groupId: string, newOrder: number) => void;
   moveLayerToGroup: (layerId: string, groupId: string | null) => void;
+
+  setEditorMode: (mode: EditorMode) => void;
 
   // Settings actions
   setModelType: (type: ModelType) => void;
@@ -857,6 +863,7 @@ export const useEditorStore = create<EditorState>()(
   layerColorPickTarget: null,
   highlightedLayerId: null,
   drawingColor: { r: 0, g: 0, b: 0, a: 255 },
+  editorMode: 'skin',
   modelType: 'steve',
   showLayer2: true,
   canvasBackground: DEFAULT_CANVAS_BACKGROUND,
@@ -1381,6 +1388,12 @@ export const useEditorStore = create<EditorState>()(
   togglePreservePixels: () => set((state) => ({ preservePixels: !state.preservePixels })),
   setTheme: (theme) => set({ theme }),
   setCanvasBackground: (background) => set({ canvasBackground: background }),
+  // 切り替えるときは「キャンバスから取得」を終える（取得先のキャンバスが見えなくなるため）
+  setEditorMode: (mode) => set((state) => (
+    state.editorMode === mode
+      ? {}
+      : { editorMode: mode, layerColorPickTarget: null, activeTool: state.layerColorPickTarget ? state.previousTool : state.activeTool }
+  )),
 
   // History actions
   saveToHistory: () => {

@@ -64,6 +64,9 @@ export type Group = Layer;
 // Tool types
 export type ToolType = 'pencil' | 'eraser' | 'rectangle' | 'rectangleEraser' | 'eyedropper';
 
+// 編集対象（スキン / マント）
+export type EditorMode = 'skin' | 'cape';
+
 // Model type
 export type ModelType = 'steve' | 'alex';
 

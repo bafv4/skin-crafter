@@ -29,7 +29,7 @@ Skin Crafter はブラウザベースの Minecraft スキンエディタ。React
 
 **二重管理の不変条件:** レイヤーのピクセルはストアの `LayerPixels` と Worker 側バッファの両方に存在する。ストアでレイヤーを変更するアクションは、同時に `getPixelEngine()` 経由で Worker にも反映させる必要がある（`setPixel` などを参照）。片方だけ更新すると 2D キャンバス表示と undo/保存データが食い違う。
 
-**永続化:** Zustand の `persist` ミドルウェアで IndexedDB（DB 名 `skin-crafter`）に保存する。保存対象は `layers` / `layerGroups` / `palette` / `modelType` / `showLayer2` / `preservePixels` のみ（`PersistedState`）。復元後は `syncLayersToEngine` で Worker 側へレイヤーを再投入する。
+**永続化:** Zustand の `persist` ミドルウェアで IndexedDB（DB 名 `skin-crafter`）に保存する（マントは別の DB。下記）。保存対象は `layers` / `layerGroups` / `palette` / `modelType` / `showLayer2` / `preservePixels` のみ（`PersistedState`）。復元後は `syncLayersToEngine` で Worker 側へレイヤーを再投入する。
 
 **スキンデータモデル（[app/types/editor.ts](app/types/editor.ts)）:** 64x64 のスキンは `SkinRegion` エントリ（UV座標付き）に分割される。レイヤー（`Layer`）はグループ（`LayerGroup`）に属し、`singleColor`（ベースカラー＋ノイズ）と `direct`（任意のピクセル色）の2モードをサポート。Steve/Alex モデルの違いは腕の幅のみ（4px vs 3px）。
 
@@ -38,6 +38,8 @@ Skin Crafter はブラウザベースの Minecraft スキンエディタ。React
 - 3D プレビュー（[Preview3D.tsx](app/components/editor/Preview3D.tsx)）— React Three Fiber を使用。初期バンドルサイズ削減のため遅延読み込み。Three.js 本体の描画は [Preview3D.client.tsx](app/components/editor/Preview3D.client.tsx) に分離
 
 **レイヤー自動生成（[layerGenerator.ts](app/lib/layerGenerator.ts)）:** 読み込んだスキン画像を、`SKIN_PARTS` の部位ごとに RGB ユークリッド距離で類似色をまとめてレイヤー化する（しきい値は `COLOR_THRESHOLD_PRESETS`）。レイヤーの結合・色による分割・選択範囲による分割・境界ブレンドもここにある。
+
+**マント（[capeStore.ts](app/stores/capeStore.ts)、[cape.ts](app/lib/cape.ts)）:** ヘッダーの「スキン / マント」で編集対象を切り替える（`editorStore.editorMode`、保存しない）。マントはスキンとは独立したストアで、64×32 の整数倍（1〜64 倍）の RGBA 配列（`CapeTexture`）を直接書き換え、`version` で再描画を知らせる。元に戻すは変わった矩形の前後だけを記録し、メモリと件数に上限がある。保存は別の IndexedDB（`skin-crafter-cape`、`startCapePersistence`）。2D は [CapeCanvas.tsx](app/components/editor/CapeCanvas.tsx)、操作パネルは [CapePanel.tsx](app/components/editor/CapePanel.tsx)、3D はスキンと同じ [Preview3D.client.tsx](app/components/editor/Preview3D.client.tsx) の `BackAccessory`（マント・エリトラ）。Minecraft のキャッシュ内のマントの検索・上書き（Chrome / Edge のみ書き込み可）は [minecraftCapes.ts](app/lib/minecraftCapes.ts)。ツールバーの元に戻す・やり直しは、編集対象の履歴に対して行う。
 
 **UIコンポーネント:** shadcn/ui（new-york スタイル）を [app/components/ui/](app/components/ui/) に配置。エディタ固有のコンポーネントは [app/components/editor/](app/components/editor/)。
 

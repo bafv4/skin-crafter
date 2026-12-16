@@ -14,6 +14,7 @@ import {
 } from '@components/ui/popover';
 import { ColorPicker } from '@components/ui/color-picker';
 import { useEditorStore } from '../../stores/editorStore';
+import { useCapeStore } from '../../stores/capeStore';
 import type { ToolType } from '../../types/editor';
 import { rgbaToHex } from '../../types/editor';
 import { GenerateOptionsDialog } from './GroupPanel';
@@ -40,10 +41,20 @@ export function Toolbar() {
   // Use individual selectors to minimize re-renders
   const activeTool = useEditorStore((state) => state.activeTool);
   const setActiveTool = useEditorStore((state) => state.setActiveTool);
-  const undo = useEditorStore((state) => state.undo);
-  const redo = useEditorStore((state) => state.redo);
-  const history = useEditorStore((state) => state.history);
-  const historyIndex = useEditorStore((state) => state.historyIndex);
+  // 元に戻す・やり直しは、編集中の対象（スキン / マント）の履歴に対して行う
+  const isCapeMode = useEditorStore((state) => state.editorMode === 'cape');
+  const skinUndo = useEditorStore((state) => state.undo);
+  const skinRedo = useEditorStore((state) => state.redo);
+  const capeUndo = useCapeStore((state) => state.undo);
+  const capeRedo = useCapeStore((state) => state.redo);
+  const undo = isCapeMode ? capeUndo : skinUndo;
+  const redo = isCapeMode ? capeRedo : skinRedo;
+  const skinHistoryLength = useEditorStore((state) => state.history.length);
+  const skinHistoryIndex = useEditorStore((state) => state.historyIndex);
+  const capeHistoryLength = useCapeStore((state) => state.history.length);
+  const capeHistoryIndex = useCapeStore((state) => state.historyIndex);
+  const historyLength = isCapeMode ? capeHistoryLength : skinHistoryLength;
+  const historyIndex = isCapeMode ? capeHistoryIndex : skinHistoryIndex;
   const activeLayerId = useEditorStore((state) => state.activeLayerId);
   const layers = useEditorStore((state) => state.layers);
   const drawingColor = useEditorStore((state) => state.drawingColor);
@@ -56,7 +67,8 @@ export function Toolbar() {
 
   // Check if active layer is in direct (multi-color) mode
   const activeLayer = activeLayerId ? layers.find(l => l.id === activeLayerId) : null;
-  const isDirectMode = activeLayer?.layerType === 'direct' || layers.length === 0;
+  // マントは常に描画カラーで描く
+  const isDirectMode = isCapeMode || activeLayer?.layerType === 'direct' || layers.length === 0;
 
   // Check if there are any layers with pixels (for auto-generate button)
   // With the new architecture, we don't have "ungrouped" pixels anymore
@@ -104,7 +116,7 @@ export function Toolbar() {
 
   // historyIndex は最新の履歴エントリの位置（-1 = 履歴なし）。0 のときも 1 件戻せる
   const canUndo = historyIndex >= 0;
-  const canRedo = historyIndex < history.length - 1;
+  const canRedo = historyIndex < historyLength - 1;
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -130,7 +142,8 @@ export function Toolbar() {
 
         <div className="my-1.5 h-px w-8 shrink-0 bg-border sm:w-10" />
 
-        {/* Preserve pixels toggle */}
+        {/* Preserve pixels toggle（スキンのみ） */}
+        {!isCapeMode && (
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
@@ -146,6 +159,7 @@ export function Toolbar() {
             <p>{preservePixels ? '上書き禁止モード (有効)' : '上書き禁止モード (無効)'}</p>
           </TooltipContent>
         </Tooltip>
+        )}
 
         {/* Drawing color picker for direct mode */}
         {isDirectMode && (

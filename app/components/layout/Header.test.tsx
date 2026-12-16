@@ -43,7 +43,8 @@ async function exportJson(container: HTMLElement): Promise<string> {
   vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const downloads = container.querySelectorAll('button:has(svg.lucide-download)');
   fireEvent.click(downloads[downloads.length - 1]);
-  expect(blob).not.toBeNull();
+  // 書き出しはマントの PNG 化を待つため非同期
+  await waitFor(() => expect(blob).not.toBeNull());
   return await (blob as unknown as Blob).text();
 }
 
@@ -172,7 +173,7 @@ describe('狭い画面用の「ファイル」メニュー', () => {
 
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'プロジェクトを書き出す' }));
-    expect(click).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
 
     openMenu();
     fireEvent.click(await screen.findByRole('menuitem', { name: 'リセット' }));

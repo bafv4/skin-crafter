@@ -27,6 +27,9 @@ import {
   DropdownMenuTrigger,
 } from '@components/ui/dropdown-menu';
 import { CraftingTableIcon } from '@components/icons/CraftingTableIcon';
+import { useCapeStore, resetCape } from '../../stores/capeStore';
+import { createCape } from '@lib/cape';
+import { capeFromBlob, capeToPngBlob } from '@lib/capeImage';
 import { AboutDialog } from './AboutDialog';
 import { useEditorStore } from '../../stores/editorStore';
 import { downloadBlob, downloadSkin, loadSkinFromFile } from '@lib/skinRenderer';
@@ -81,8 +84,30 @@ type CompactPalette = [string, [number, number, number, number], string?];
 type CompactPixelV4 = [number, number, number, number, number] | null;
 type CompactLayerV4 = [string, string, [number, number, number, number], [number, number], string | null, number, 'direct' | 'singleColor', boolean, number?];
 
+// マントに何か描かれていれば、プロジェクト（JSON）に入れる PNG のデータ URL（{ k }）
+async function capeDataUrl(): Promise<{ k?: string }> {
+  const { cape } = useCapeStore.getState();
+  let empty = true;
+  for (let i = 3; i < cape.data.length; i += 4) {
+    if (cape.data[i] > 0) {
+      empty = false;
+      break;
+    }
+  }
+  if (empty) return {};
+  const blob = await capeToPngBlob(cape);
+  const k = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  return { k };
+}
+
 export function Header() {
-  const { layers, layerGroups, palette, theme, setTheme, loadFromImageData, reset, modelType, setModelType, getComposite } = useEditorStore();
+  const { layers, layerGroups, palette, theme, setTheme, loadFromImageData, reset, modelType, setModelType, getComposite, editorMode, setEditorMode } = useEditorStore();
+  const isCapeMode = editorMode === 'cape';
   const fileInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
@@ -105,8 +130,13 @@ export function Header() {
     }
   }, [theme]);
 
+  // PNG の読み込み・書き出しは、編集中の対象（スキン / マント）に対して行う
   const handleExport = async () => {
     try {
+      if (isCapeMode) {
+        downloadBlob(await capeToPngBlob(useCapeStore.getState().cape), 'cape.png');
+        return;
+      }
       const composite = getComposite();
       await downloadSkin(composite, 'minecraft-skin.png');
     } catch (error) {
@@ -114,7 +144,7 @@ export function Header() {
     }
   };
 
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     try {
       // Convert layers to compact v6 format (sparse pixels + material)
       const compactLayers: CompactLayerV6[] = layers.map(l => {
@@ -165,6 +195,8 @@ export function Header() {
         l: compactLayers,
         g: compactGroups,
         c: compactPalette, // color palette
+        // マント（何か描かれていれば PNG のデータ URL。v6 の読み込みでは省略可）
+        ...(await capeDataUrl()),
       };
 
       // Use compact JSON (no pretty print)
@@ -291,6 +323,12 @@ export function Header() {
         name: p[2],
       }));
 
+      // マントが含まれていれば読み込む（含まれていなければ今のマントのまま）
+      if (typeof data.k === 'string') {
+        const loadedCape = await capeFromBlob(await (await fetch(data.k)).blob());
+        if (loadedCape) resetCape(loadedCape);
+      }
+
       // プロジェクトを開く（PixelEngine の作り直しと、前のプロジェクトの履歴の破棄もここで行う）
       store.loadProject({
         layers: importedLayers,
@@ -314,8 +352,14 @@ export function Header() {
     if (!file) return;
 
     try {
-      const imageData = await loadSkinFromFile(file);
-      loadFromImageData(imageData);
+      if (isCapeMode) {
+        const loadedCape = await capeFromBlob(file);
+        if (loadedCape) useCapeStore.getState().replaceCape(loadedCape);
+        else alert('マント画像（64×32 の整数倍）ではありません。任意の画像はマントのパネルの「画像を貼る」から使えます。');
+      } else {
+        const imageData = await loadSkinFromFile(file);
+        loadFromImageData(imageData);
+      }
     } catch (error) {
       console.error('Failed to load skin:', error);
     }
@@ -347,8 +391,8 @@ export function Header() {
             title="Skin Crafter について"
           >
             <CraftingTableIcon className="h-8 w-8" />
-            {/* 狭い画面ではアイコンだけにする（読み上げ用の名前は残す） */}
-            <span className="max-[459px]:sr-only">Skin Crafter</span>
+            {/* 狭い画面と、ボタンが多く並ぶ 768〜1023px ではアイコンだけにする（読み上げ用の名前は残す） */}
+            <span className="max-[459px]:sr-only md:max-lg:sr-only">Skin Crafter</span>
           </button>
         </h1>
         <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
@@ -369,8 +413,30 @@ export function Header() {
             onChange={handleJsonFileChange}
           />
 
-          {/* Model Type Toggle */}
-          <div className="flex items-center gap-2">
+          {/* 編集対象（スキン / マント） */}
+          <ButtonGroup aria-label="編集対象">
+            <Button
+              variant={isCapeMode ? 'outline' : 'default'}
+              size="sm"
+              className="h-8 px-2 text-xs sm:px-2.5 sm:text-sm"
+              aria-pressed={!isCapeMode}
+              onClick={() => setEditorMode('skin')}
+            >
+              スキン
+            </Button>
+            <Button
+              variant={isCapeMode ? 'default' : 'outline'}
+              size="sm"
+              className="h-8 px-2 text-xs sm:px-2.5 sm:text-sm"
+              aria-pressed={isCapeMode}
+              onClick={() => setEditorMode('cape')}
+            >
+              マント
+            </Button>
+          </ButtonGroup>
+
+          {/* Model Type Toggle（マントの編集中は、幅 1024px 未満では省く） */}
+          <div className={`items-center gap-2 ${isCapeMode ? 'hidden lg:flex' : 'flex'}`}>
             <div className="hidden items-center gap-1 text-xs text-muted-foreground lg:flex">
               <PersonStanding className="h-4 w-4" />
               <span>モデル</span>
@@ -382,7 +448,7 @@ export function Header() {
                   variant={modelType === 'steve' ? 'default' : 'outline'}
                   size="sm"
                   onClick={() => setModelType('steve')}
-                  className="h-8 gap-1"
+                  className="h-8 gap-1 px-2 sm:px-3"
                 >
                   <span className="text-s">Steve</span>
                 </Button>
@@ -397,7 +463,7 @@ export function Header() {
                   variant={modelType === 'alex' ? 'default' : 'outline'}
                   size="sm"
                   onClick={() => setModelType('alex')}
-                  className="h-8 gap-1"
+                  className="h-8 gap-1 px-2 sm:px-3"
                 >
                   <span className="text-s">Alex</span>
                 </Button>
@@ -424,7 +490,7 @@ export function Header() {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                <p>PNGを読み込む</p>
+                <p>{isCapeMode ? 'マントの PNG を読み込む' : 'PNGを読み込む'}</p>
               </TooltipContent>
             </Tooltip>
             <Tooltip>
@@ -434,7 +500,7 @@ export function Header() {
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                <p>PNGを書き出す</p>
+                <p>{isCapeMode ? 'マントを PNG で書き出す' : 'PNGを書き出す'}</p>
               </TooltipContent>
             </Tooltip>
           </div>
@@ -493,11 +559,11 @@ export function Header() {
               <DropdownMenuLabel className="text-xs text-muted-foreground">PNG</DropdownMenuLabel>
               <DropdownMenuItem onSelect={handleImport}>
                 <Upload className="h-4 w-4" />
-                PNGを読み込む
+                {isCapeMode ? 'マントの PNG を読み込む' : 'PNGを読み込む'}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={handleExport}>
                 <Download className="h-4 w-4" />
-                PNGを書き出す
+                {isCapeMode ? 'マントを PNG で書き出す' : 'PNGを書き出す'}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel className="text-xs text-muted-foreground">プロジェクト (JSON)</DropdownMenuLabel>
@@ -520,15 +586,24 @@ export function Header() {
           <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
             <AlertDialogContent>
               <AlertDialogHeader>
-                <AlertDialogTitle>編集をリセット</AlertDialogTitle>
+                <AlertDialogTitle>{isCapeMode ? 'マントをリセット' : '編集をリセット'}</AlertDialogTitle>
                 <AlertDialogDescription>
-                  すべてのピクセル、レイヤー、グループを削除してキャンバスをクリアします。この操作は元に戻せません。
+                  {isCapeMode
+                    ? 'マントを空にします（大きさはそのまま）。元に戻す（Ctrl/⌘+Z）で戻せます。'
+                    : 'すべてのピクセル、レイヤー、グループを削除してキャンバスをクリアします。この操作は元に戻せません。'}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>キャンセル</AlertDialogCancel>
                 <AlertDialogAction
-                  onClick={reset}
+                  onClick={() => {
+                    if (isCapeMode) {
+                      const { cape, replaceCape } = useCapeStore.getState();
+                      replaceCape(createCape(cape.scale));
+                    } else {
+                      reset();
+                    }
+                  }}
                   className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
                 >
                   リセット
