@@ -86,6 +86,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <Section title="データの保存">
             <p className="text-muted-foreground">
               作業内容はこのブラウザ内（IndexedDB）に自動で保存され、サーバーには送信されません。ブラウザのサイトデータを削除すると消えるため、大切なスキンはプロジェクト（JSON）として書き出しておいてください。
+              ただし、マントの「プレイヤー名から探す」を使ったときは、入力したプレイヤー名が Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
             </p>
           </Section>
 

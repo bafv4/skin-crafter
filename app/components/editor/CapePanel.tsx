@@ -1,6 +1,6 @@
 // マントの操作パネル（大きさ・画像の読み込みと保存・Minecraft への反映）
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FilePlus, FolderSearch, HelpCircle, ImagePlus, Download, Upload, Save, Loader2 } from 'lucide-react';
+import { FilePlus, FolderSearch, HelpCircle, ImagePlus, Download, Upload, Save, Loader2, UserSearch } from 'lucide-react';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
@@ -36,6 +36,7 @@ import {
   type FoundCape,
 } from '@lib/minecraftCapes';
 import { CapeHelpDialog } from './CapeHelpDialog';
+import { lookupErrorMessage, lookupPlayerTextures } from '@lib/playerTextures';
 
 const SCALE_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter((n) => n <= MAX_CAPE_SCALE);
 
@@ -178,6 +179,8 @@ export function CapePanel() {
   const [scanning, setScanning] = useState(false);
   const [found, setFound] = useState<FoundCape[] | null>(null);
   const [hashInput, setHashInput] = useState(targetHash ?? '');
+  const [playerName, setPlayerName] = useState('');
+  const [lookingUp, setLookingUp] = useState(false);
 
   useEffect(() => setPendingScale(cape.scale), [cape.scale]);
   useEffect(() => setHashInput(targetHash ?? ''), [targetHash]);
@@ -237,12 +240,8 @@ export function CapePanel() {
     }
   };
 
-  const loadFromUrl = async () => {
-    const hash = parseTextureHash(hashInput);
-    if (!hash) {
-      setStatus('マントの URL かハッシュ（英数字 40〜64 桁）を入力してください。');
-      return;
-    }
+  // ハッシュのマント画像を textures.minecraft.net から読み込み、差し替え先にする
+  const loadTexture = async (hash: string, loadedMessage: string) => {
     setTargetHash(hash);
     try {
       const response = await fetch(textureUrl(hash));
@@ -250,9 +249,39 @@ export function CapePanel() {
       const loaded = await capeFromBlob(await response.blob());
       if (!loaded) throw new Error('マント画像の大きさではありません');
       replaceCape(loaded);
-      setStatus('マントを読み込み、差し替え先に設定しました。');
+      setStatus(loadedMessage);
     } catch (error) {
-      setStatus(`読み込めませんでした（${error instanceof Error ? error.message : String(error)}）。差し替え先の名前だけ設定しました。`);
+      setStatus(`マントの画像を読み込めませんでした（${error instanceof Error ? error.message : String(error)}）。差し替え先の名前だけ設定しました。`);
+    }
+  };
+
+  const loadFromUrl = async () => {
+    const hash = parseTextureHash(hashInput);
+    if (!hash) {
+      setStatus('マントの URL かハッシュ（英数字 40〜64 桁）を入力してください。');
+      return;
+    }
+    await loadTexture(hash, 'マントを読み込み、差し替え先に設定しました。');
+  };
+
+  // プレイヤー名から、そのプレイヤーが着けているマントを探す（ボタンを押したときだけ中継に問い合わせる）
+  const lookUpPlayer = async () => {
+    const name = playerName.trim();
+    setLookingUp(true);
+    try {
+      const result = await lookupPlayerTextures(name);
+      if (!result.ok) {
+        setStatus(lookupErrorMessage(result.error, name));
+        return;
+      }
+      const { textures } = result;
+      if (!textures.cape) {
+        setStatus(`${textures.name} はマントを着けていません（持っていない、または非表示にしています）。`);
+        return;
+      }
+      await loadTexture(textures.cape.hash, `${textures.name} のマントを読み込み、差し替え先に設定しました。`);
+    } finally {
+      setLookingUp(false);
     }
   };
 
@@ -349,6 +378,37 @@ export function CapePanel() {
           </Button>
         }
       >
+        <form
+          className="flex flex-col gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void lookUpPlayer();
+          }}
+        >
+          <Label htmlFor="cape-player-name" className="text-[11px] text-muted-foreground">
+            プレイヤー名から自分のマントを探す
+          </Label>
+          <div className="flex gap-1.5">
+            <Input
+              id="cape-player-name"
+              className="h-8 text-xs"
+              placeholder="プレイヤー名（MCID）"
+              autoComplete="off"
+              spellCheck={false}
+              maxLength={16}
+              value={playerName}
+              onChange={(e) => setPlayerName(e.target.value)}
+            />
+            <Button type="submit" variant="outline" size="sm" className="h-8 shrink-0 text-xs" disabled={lookingUp || playerName.trim() === ''}>
+              {lookingUp ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <UserSearch className="mr-1 h-3.5 w-3.5" />}
+              探す
+            </Button>
+          </div>
+          <p className="text-[10px] text-muted-foreground">
+            プレイヤー名は、Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
+          </p>
+        </form>
+
         <Button variant="outline" size="sm" className="h-8 justify-start text-xs" onClick={() => void scanFolder()} disabled={scanning}>
           {scanning ? <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" /> : <FolderSearch className="mr-1.5 h-3.5 w-3.5" />}
           Minecraft のマントを探す

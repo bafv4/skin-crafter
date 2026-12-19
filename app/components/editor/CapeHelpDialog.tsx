@@ -33,7 +33,12 @@ export function CapeHelpDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <section className="flex flex-col gap-1.5">
             <h3 className="font-semibold">2. 差し替えるマントのファイルを見つける</h3>
             <p className="text-muted-foreground">
-              「Minecraft のマントを探す」で <Code>.minecraft</Code>（または <Code>assets</Code>）フォルダを選ぶと、
+              いちばん簡単なのは「プレイヤー名から自分のマントを探す」です。いま着けているマントを読み込み、差し替え先（ファイル名）に設定します。
+              プレイヤー名は、Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
+              マントを付け替えた直後は、最長 60 秒ほど前の結果が返ることがあります。
+            </p>
+            <p className="text-muted-foreground">
+              または「Minecraft のマントを探す」で <Code>.minecraft</Code>（または <Code>assets</Code>）フォルダを選ぶと、
               キャッシュの中のマント（横縦比 2:1 の画像）が一覧になります。いま着けているマントは、ゲームで表示したあとに更新されたものです。
             </p>
             <p className="text-muted-foreground">
