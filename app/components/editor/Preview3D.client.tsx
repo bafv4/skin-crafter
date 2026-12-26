@@ -459,7 +459,11 @@ const ELYTRA_INFLATE = 2 / 8;
 const ELYTRA_SIZE: [number, number, number] = [10 / 8 + ELYTRA_INFLATE, 20 / 8 + ELYTRA_INFLATE, 2 / 8 + ELYTRA_INFLATE];
 const ELYTRA_ANGLE = 0.2617994;
 
-function TexturedBox({ size, uvMap, texture, position, rotation }: {
+const NO_ROTATION: [number, number, number] = [0, 0, 0];
+
+// rotation を省略したら必ず 0 を渡す。undefined のままだと、マントとエリトラを切り替えて mesh が使い回されたときに
+// 前の回転が残る（R3F は undefined の指定を無視する）
+function TexturedBox({ size, uvMap, texture, position, rotation = NO_ROTATION }: {
   size: [number, number, number];
   uvMap: UvMap;
   texture: THREE.Texture;
