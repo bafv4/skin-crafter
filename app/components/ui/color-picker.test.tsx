@@ -163,6 +163,34 @@ describe('ColorPicker: HEX 入力', () => {
     expect(getHexInput().value).toBe('#12ab34');
   });
 
+  it.each([
+    ['# なしで入力', '', '12ab34'],
+    ['# を残したまま # 付きで貼り付け', '#', '#12ab34'],
+    ['前後に空白や改行がある', '', ' #12ab34\n'],
+  ])('%s しても #rrggbb に整えて反映する', async (_label, rest, pasted) => {
+    const user = userEvent.setup();
+    const { onChange } = renderPicker();
+    await user.clear(getHexInput());
+    if (rest) await user.type(getHexInput(), rest);
+    await user.paste(pasted);
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith({ r: 0x12, g: 0xab, b: 0x34, a: 255 });
+    expect(getHexInput().value).toBe('#12ab34');
+  });
+
+  it('1 文字ずつ # なし・## で入力しても反映する', async () => {
+    const user = userEvent.setup();
+    for (const typed of ['12ab34', '##12ab34']) {
+      const { onChange } = renderPicker();
+      await user.clear(getHexInput());
+      await user.type(getHexInput(), typed);
+      expect(onChange).toHaveBeenCalledWith({ r: 0x12, g: 0xab, b: 0x34, a: 255 });
+      expect(getHexInput().value).toBe('#12ab34');
+      cleanup();
+    }
+  });
+
   it('大文字の HEX も受け付ける', async () => {
     const user = userEvent.setup();
     const { onChange } = renderPicker();

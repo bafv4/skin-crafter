@@ -9,7 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from './tooltip';
-import { type RGBA, type PaletteColor, rgbaToHex, hexToRgba } from '../../types/editor';
+import { type RGBA, type PaletteColor, rgbaToHex, hexToRgba, normalizeHexInput } from '../../types/editor';
 import { useEditorStore } from '../../stores/editorStore';
 
 interface HSV {
@@ -469,9 +469,10 @@ export function ColorPicker({
   );
 
   const handleHexChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const hex = e.target.value;
-    setHexInput(hex);
-    if (/^#[0-9a-f]{6}$/i.test(hex)) {
+    // 入力の途中はそのまま表示し、6 桁そろったら「#rrggbb」に整えて反映する
+    const hex = normalizeHexInput(e.target.value);
+    setHexInput(hex ?? e.target.value);
+    if (hex) {
       const newColor = hexToRgba(hex, color.a);
       setHsv(rgbToHsv(newColor.r, newColor.g, newColor.b));
       onChange(newColor);

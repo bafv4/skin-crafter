@@ -374,6 +374,13 @@ export function hexToRgba(hex: string, alpha = 255): RGBA {
   };
 }
 
+// 入力・貼り付けされたカラーコードを「#rrggbb」に整える。6 桁の 16 進数でなければ null
+// 前後の空白（全角・改行・幅のない文字を含む）や引用符・バッククォートを除き、# は無ければ補い、重なっていれば 1 つにする
+export function normalizeHexInput(input: string): string | null {
+  const digits = input.replace(/^[\s\u200b-\u200d\u2060`'"#]+|[\s\u200b-\u200d\u2060`'"]+$/g, '');
+  return /^[0-9a-f]{6}$/i.test(digits) ? `#${digits}` : null;
+}
+
 export function generateId(): string {
   return Math.random().toString(36).substring(2, 9);
 }

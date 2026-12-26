@@ -11,6 +11,7 @@ import {
   generateId,
   getSkinParts,
   hexToRgba,
+  normalizeHexInput,
   rgbaToHex,
   type LayerPixels,
   type ModelType,
@@ -620,5 +621,16 @@ describe('generateId', () => {
     const b = generateId();
     expect(a).not.toBe(b);
     expect(b).toBe('zzzybj7');
+  });
+});
+
+describe('normalizeHexInput', () => {
+  it.each([
+    '#12aBcd', '12aBcd', '##12aBcd', ' #12aBcd ', '# 12aBcd', '#\u3000#12aBcd\n', '\t12aBcd\r\n', '\u200b#12aBcd\u00a0', '`#12aBcd`', '"12aBcd"',
+  ])('%j を #12aBcd に整える', (input) => {
+    expect(normalizeHexInput(input)).toBe('#12aBcd');
+  });
+  it.each(['', '#', '#12345', '1234567', '#12 456', '12345g', '123456#'])('%j は色として扱わない', (input) => {
+    expect(normalizeHexInput(input)).toBeNull();
   });
 });
