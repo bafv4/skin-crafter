@@ -27,7 +27,8 @@ import {
   DropdownMenuTrigger,
 } from '@components/ui/dropdown-menu';
 import { CraftingTableIcon } from '@components/icons/CraftingTableIcon';
-import { useCapeStore, resetCape } from '../../stores/capeStore';
+import { getCapeDocument, resetCapeDocument, useCapeStore } from '../../stores/capeStore';
+import { exportCapeProject, importCapeProject } from '@lib/capeProject';
 import { createCape } from '@lib/cape';
 import { capeFromBlob, capeToPngBlob } from '@lib/capeImage';
 import { AboutDialog } from './AboutDialog';
@@ -84,27 +85,6 @@ type CompactPalette = [string, [number, number, number, number], string?];
 // V4 format (legacy)
 type CompactPixelV4 = [number, number, number, number, number] | null;
 type CompactLayerV4 = [string, string, [number, number, number, number], [number, number], string | null, number, 'direct' | 'singleColor', boolean, number?];
-
-// マントに何か描かれていれば、プロジェクト（JSON）に入れる PNG のデータ URL（{ k }）
-async function capeDataUrl(): Promise<{ k?: string }> {
-  const { cape } = useCapeStore.getState();
-  let empty = true;
-  for (let i = 3; i < cape.data.length; i += 4) {
-    if (cape.data[i] > 0) {
-      empty = false;
-      break;
-    }
-  }
-  if (empty) return {};
-  const blob = await capeToPngBlob(cape);
-  const k = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
-  return { k };
-}
 
 export function Header() {
   const { layers, layerGroups, palette, theme, setTheme, loadFromImageData, reset, modelType, setModelType, getComposite, editorMode, setEditorMode } = useEditorStore();
@@ -197,8 +177,8 @@ export function Header() {
         l: compactLayers,
         g: compactGroups,
         c: compactPalette, // color palette
-        // マント（何か描かれていれば PNG のデータ URL。v6 の読み込みでは省略可）
-        ...(await capeDataUrl()),
+        // マント（何か描かれていれば、レイヤーごとの PNG のデータ URL。v6 の読み込みでは省略可）
+        ...(await exportCapeProject(getCapeDocument())),
       };
 
       // Use compact JSON (no pretty print)
@@ -326,10 +306,8 @@ export function Header() {
       }));
 
       // マントが含まれていれば読み込む（含まれていなければ今のマントのまま）
-      if (typeof data.k === 'string') {
-        const loadedCape = await capeFromBlob(await (await fetch(data.k)).blob());
-        if (loadedCape) resetCape(loadedCape);
-      }
+      const loadedCape = await importCapeProject(data);
+      if (loadedCape) resetCapeDocument(loadedCape);
 
       // プロジェクトを開く（PixelEngine の作り直しと、前のプロジェクトの履歴の破棄もここで行う）
       store.loadProject({
@@ -617,7 +595,7 @@ export function Header() {
                 <AlertDialogTitle>{isCapeMode ? 'マントをリセット' : '編集をリセット'}</AlertDialogTitle>
                 <AlertDialogDescription>
                   {isCapeMode
-                    ? 'マントを空にします（大きさはそのまま）。元に戻す（Ctrl/⌘+Z）で戻せます。'
+                    ? 'マントのレイヤーをすべて消して空にします（大きさはそのまま）。元に戻す（Ctrl/⌘+Z）で戻せます。'
                     : 'すべてのピクセル、レイヤー、グループを削除してキャンバスをクリアします。この操作は元に戻せません。'}
                 </AlertDialogDescription>
               </AlertDialogHeader>

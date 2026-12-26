@@ -23,6 +23,7 @@ import {
   downscaleLosesDetail,
   parseTextureHash,
 } from '@lib/cape';
+import { maxCapeLayers } from '@lib/capeLayers';
 import { capeFromBlob, capeToPngBlob, imageSize, loadImageFromBlob } from '@lib/capeImage';
 import { downloadBlob } from '@lib/skinRenderer';
 import {
@@ -35,6 +36,7 @@ import {
   type FoundCape,
 } from '@lib/minecraftCapes';
 import { CapeHelpDialog } from './CapeHelpDialog';
+import { CapeLayerList } from './CapeLayerList';
 import { LOOKUP_PRIVACY_NOTE, fetchTexture, lookupErrorMessage, lookupPlayerTextures } from '@lib/playerTextures';
 
 const SCALE_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter((n) => n <= MAX_CAPE_SCALE);
@@ -188,10 +190,13 @@ export function CapePanel() {
     folderInputRef.current?.setAttribute('webkitdirectory', '');
   }, []);
 
+  const changeScale = (scale: number) => {
+    setStatus(setScale(scale) ? null : `${scale}x では、レイヤーは ${maxCapeLayers(scale)} 枚までです。統合か削除で減らしてから変更してください。`);
+  };
   const applyScale = () => {
     if (pendingScale === cape.scale) return;
     if (downscaleLosesDetail(cape, pendingScale)) setLossyScale(pendingScale);
-    else setScale(pendingScale);
+    else changeScale(pendingScale);
   };
 
   const openCapeImage = async (file: File) => {
@@ -335,6 +340,8 @@ export function CapePanel() {
         }}
       />
 
+      <CapeLayerList />
+
       <Section title="マント">
         <p className="text-xs text-muted-foreground">
           {cape.width}×{cape.height}（基準 64×32 の {cape.scale} 倍）
@@ -457,8 +464,13 @@ export function CapePanel() {
           <Save className="mr-1.5 h-3.5 w-3.5" />
           Minecraft 用に保存{targetHash ? `（${shortHash(targetHash)}）` : ''}
         </Button>
-        {status && <p className="rounded-md bg-muted px-2 py-1.5 text-[11px]" role="status">{status}</p>}
       </Section>
+
+      {status && (
+        <div className="sticky bottom-0 bg-card p-2">
+          <p className="rounded-md bg-muted px-2 py-1.5 text-[11px]" role="status">{status}</p>
+        </div>
+      )}
 
       <AlertDialog open={newDialogOpen} onOpenChange={setNewDialogOpen}>
         <AlertDialogContent>
@@ -486,7 +498,7 @@ export function CapePanel() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>キャンセル</AlertDialogCancel>
-            <AlertDialogAction onClick={() => lossyScale && setScale(lossyScale)}>縮小する</AlertDialogAction>
+            <AlertDialogAction onClick={() => lossyScale && changeScale(lossyScale)}>縮小する</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

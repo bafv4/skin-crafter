@@ -104,7 +104,8 @@ function EditorTabs({ withLayers }: { withLayers: boolean }) {
   // レイヤー設定の「キャンバスから取得」中と、マントに画像を貼っている間は 2D キャンバスを表示する（終われば元のタブに戻る）
   const isPickingLayerColor = useEditorStore((state) => state.layerColorPickTarget !== null);
   const isPlacingImage = useCapeStore((state) => state.placing !== null);
-  const needsCanvas = isPickingLayerColor || (mode === 'cape' && isPlacingImage);
+  const isPickingCapeColor = useCapeStore((state) => state.colorPickLayerId !== null);
+  const needsCanvas = isPickingLayerColor || (mode === 'cape' && (isPlacingImage || isPickingCapeColor));
 
   return (
     <Tabs

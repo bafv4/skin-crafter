@@ -67,8 +67,10 @@ export function Toolbar() {
 
   // Check if active layer is in direct (multi-color) mode
   const activeLayer = activeLayerId ? layers.find(l => l.id === activeLayerId) : null;
-  // マントは常に描画カラーで描く
-  const isDirectMode = isCapeMode || activeLayer?.layerType === 'direct' || layers.length === 0;
+  const isCapeSingleColor = useCapeStore((state) =>
+    state.layers.some((l) => l.id === state.activeLayerId && l.layerType === 'singleColor')
+  );
+  const isDirectMode = isCapeMode ? !isCapeSingleColor : activeLayer?.layerType === 'direct' || layers.length === 0;
 
   // Check if there are any layers with pixels (for auto-generate button)
   // With the new architecture, we don't have "ungrouped" pixels anymore

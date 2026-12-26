@@ -53,6 +53,8 @@ import {
 } from '@components/ui/dropdown-menu';
 import { useEditorStore } from '../../stores/editorStore';
 import { sortFrontToBack } from '../../lib/layerComposite';
+import { InlineNameInput } from './InlineNameInput';
+import { LayerSettingsDialog } from './LayerSettingsDialog';
 import { rgbaToHex, type RGBA, type Layer, type LayerGroup, type MaterialType } from '../../types/editor';
 
 // Drag and drop context
@@ -73,16 +75,6 @@ function endDrag() {
 function sameOrder(a: readonly { id: string }[], b: readonly { id: string }[]): boolean {
   return a.length === b.length && a.every((item, i) => item.id === b[i].id);
 }
-
-// Material options for noise generation
-const MATERIAL_OPTIONS: { value: MaterialType; label: string; description: string }[] = [
-  { value: 'other', label: 'その他', description: '標準的なノイズパターン' },
-  { value: 'hair', label: '髪', description: '髪の毛のような暗いストリークと暖色系' },
-  { value: 'cloth', label: '布', description: '布地のような微細なフェード効果' },
-  { value: 'skin', label: '肌', description: '暖色系の柔らかいバリエーション' },
-  { value: 'metal', label: '金属', description: 'ハイライトを含む高コントラスト' },
-  { value: 'plastic', label: 'プラスチック', description: '滑らかで均一な光沢のある表面' },
-];
 
 // Threshold preset markers for slider
 const THRESHOLD_PRESETS = [
@@ -323,38 +315,7 @@ function LayerGroupDetailDialog({
   );
 }
 
-// Logarithmic scale conversion for sliders
-// Converts linear slider value (0-100) to logarithmic actual value (0-20)
-function linearToLog(linearValue: number): number {
-  if (linearValue === 0) return 0;
-  const sign = linearValue >= 0 ? 1 : -1;
-  const absValue = Math.abs(linearValue);
-  // Use log scale: maps 0->0, 50->~2, 100->20
-  const logValue = (Math.pow(10, absValue / 50) - 1) * (20 / 99);
-  return sign * logValue;
-}
-
-// Converts logarithmic actual value back to linear slider value
-function logToLinear(logValue: number): number {
-  if (logValue === 0) return 0;
-  const sign = logValue >= 0 ? 1 : -1;
-  const absValue = Math.abs(logValue);
-  // Inverse: maps 0->0, 20->100
-  const linearValue = 50 * Math.log10(absValue * 99 / 20 + 1);
-  return Math.round(sign * Math.min(100, linearValue));
-}
-
-// Format value with 2 significant figures
-function formatPercent(val: number): string {
-  if (val === 0) return '0%';
-  const sign = val >= 0 ? '+' : '';
-  const absVal = Math.abs(val);
-  // Use toPrecision for 2 significant figures, then convert back to number to remove trailing zeros
-  const formatted = Number(absVal.toPrecision(2));
-  return `${sign}${val >= 0 ? formatted : -formatted}%`;
-}
-
-// Layer detail dialog - unified settings for layer type and noise - optimized
+// レイヤー設定ダイアログ（スキンのストアにつなぐ。表示は LayerSettingsDialog）
 function LayerDetailDialog({
   open,
   onOpenChange,
@@ -380,308 +341,34 @@ function LayerDetailDialog({
   const updateLayerName = useEditorStore((state) => state.updateLayerName);
   const updateLayerOpacity = useEditorStore((state) => state.updateLayerOpacity);
   const startLayerColorPick = useEditorStore((state) => state.startLayerColorPick);
-  // キャンバスから基本色を取得している間はダイアログを一時的に隠す
-  // （コンポーネントはマウントしたままにし、未適用のノイズ設定などを保持する）
   const isPickingColor = useEditorStore((state) => state.layerColorPickTarget === layerId);
 
-  // Layer name editing
-  const [editName, setEditName] = useState(layer?.name ?? '');
-
-  // Noise settings - store as linear slider values internally
-  const [brightnessSlider, setBrightnessSlider] = useState(0);
-  const [hueSlider, setHueSlider] = useState(0);
-  const [material, setMaterial] = useState<MaterialType>('other');
-
-  // Reset states when dialog opens with new layer
-  useEffect(() => {
-    if (open && layer) {
-      setEditName(layer.name);
-    }
-  }, [open, layer?.id]);
-
-  // ノイズのスライダーは、開いたときと適用済みの設定が変わったとき（元に戻すなど）に合わせる
-  const appliedBrightness = layer?.noiseSettings.brightness ?? 0;
-  const appliedHue = layer?.noiseSettings.hue ?? 0;
-  const appliedMaterial = layer?.noiseSettings.material ?? 'other';
-  useEffect(() => {
-    if (open) {
-      // Convert stored log values back to linear slider positions
-      setBrightnessSlider(logToLinear(appliedBrightness));
-      setHueSlider(logToLinear(appliedHue));
-      setMaterial(appliedMaterial);
-    }
-  }, [open, layer?.id, appliedBrightness, appliedHue, appliedMaterial]);
-
-  if (!layer) return null;
-
-  // Get actual logarithmic values for display and application
-  const brightness = linearToLog(brightnessSlider);
-  const hue = linearToLog(hueSlider);
-
-  const handleApplyNoise = () => {
-    const brightnessDir = brightness >= 0 ? 'positive' : 'negative';
-    const hueDir = hue >= 0 ? 'positive' : 'negative';
-    // ノイズの生成・リセットは 1 回の操作として履歴に残す（元に戻すでピクセルと設定が戻る）
-    recordHistory(() => applyNoise(layerId, Math.abs(brightness), Math.abs(hue), brightnessDir, hueDir, material));
-  };
-
-  const handleResetNoise = () => {
-    recordHistory(() => resetNoise(layerId));
-    setBrightnessSlider(0);
-    setHueSlider(0);
-  };
-
-  const handleNameChange = () => {
-    if (editName.trim() && editName !== layer.name) {
-      updateLayerName(layerId, editName.trim());
-    }
-  };
-
-  const selectedMaterial = MATERIAL_OPTIONS.find((m) => m.value === material);
-
-  const isDirectMode = layer.layerType === 'direct';
-
-  // Check if noise has been applied (to show reset button)
-  const hasNoise = layer.noiseSettings.brightness !== 0 || layer.noiseSettings.hue !== 0;
-
-  const handleSave = () => {
-    handleNameChange();
-    onOpenChange(false);
-  };
-
   return (
-    <Dialog open={open && !isPickingColor} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px] max-h-[85vh] flex flex-col">
-        <DialogHeader>
-          <DialogTitle>レイヤー設定</DialogTitle>
-        </DialogHeader>
-
-        <div className="flex flex-col gap-6 py-4 flex-1 overflow-y-auto">
-          {/* Layer Name */}
-          <div className="flex flex-col gap-2">
-            <Label>レイヤー名</Label>
-            <Input
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              onBlur={handleNameChange}
-              onKeyDown={(e) => e.key === 'Enter' && handleNameChange()}
-            />
-          </div>
-
-          {/* Layer Type */}
-          <div className="flex flex-col gap-2">
-            <Label>レイヤータイプ</Label>
-            <div className="flex gap-2">
-              <Button
-                variant={layer.layerType === 'singleColor' ? 'default' : 'outline'}
-                className="flex-1 gap-2"
-                onClick={() => updateLayerType(layerId, 'singleColor')}
-              >
-                <PaintBucket className="h-4 w-4" />
-                単色モード
-              </Button>
-              <Button
-                variant={layer.layerType === 'direct' ? 'default' : 'outline'}
-                className="flex-1 gap-2"
-                onClick={() => updateLayerType(layerId, 'direct')}
-              >
-                <Palette className="h-4 w-4" />
-                マルチカラー
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {layer.layerType === 'singleColor'
-                ? '描画時にレイヤーの基本色が使用されます'
-                : '描画時にツールバーの描画カラーが使用されます'}
-            </p>
-          </div>
-
-          {/* Base Color (only for singleColor mode) */}
-          {layer.layerType === 'singleColor' && (
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <Label>基本色</Label>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-7 gap-1.5"
-                  onClick={() => {
-                    handleNameChange();
-                    startLayerColorPick(layerId);
-                  }}
-                >
-                  <Pipette className="h-3.5 w-3.5" />
-                  キャンバスから取得
-                </Button>
-              </div>
-              <div className="p-3 border rounded-lg">
-                <ColorPicker
-                  color={layer.baseColor}
-                  onChange={(color) => updateLayerColor(layerId, color)}
-                  onChangeComplete={saveToHistory}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Opacity */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <Label>不透明度</Label>
-              <span className="text-sm text-muted-foreground">{layer.opacity ?? 100}%</span>
-            </div>
-            <Slider
-              value={[layer.opacity ?? 100]}
-              onValueChange={([v]) => updateLayerOpacity(layerId, v)}
-              min={0}
-              max={100}
-              step={1}
-            />
-          </div>
-
-          {/* Noise Section */}
-          <div className={`flex flex-col gap-3 border-t pt-4 ${isDirectMode ? 'opacity-50' : ''}`}>
-            <div className="flex items-center justify-between">
-              <Label className="text-base font-semibold flex items-center gap-2">
-                <Wand2 className="h-4 w-4" />
-                ノイズ
-              </Label>
-              <div className="flex gap-2">
-                {hasNoise && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={handleResetNoise}
-                    disabled={isDirectMode}
-                  >
-                    <Trash2 className="h-3.5 w-3.5 mr-1" />
-                    リセット
-                  </Button>
-                )}
-                <Button
-                  size="sm"
-                  onClick={handleApplyNoise}
-                  disabled={isDirectMode || (brightness === 0 && hue === 0)}
-                >
-                  <RefreshCw className="h-3.5 w-3.5 mr-1" />
-                  生成
-                </Button>
-              </div>
-            </div>
-
-            {isDirectMode && (
-              <p className="text-xs text-muted-foreground">
-                マルチカラーモードではノイズを適用できません
-              </p>
-            )}
-
-            <div className="flex flex-col gap-2">
-              <Label className="text-sm">マテリアル</Label>
-              <Select value={material} onValueChange={(v) => setMaterial(v as MaterialType)} disabled={isDirectMode}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {MATERIAL_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {selectedMaterial && !isDirectMode && (
-                <p className="text-xs text-muted-foreground">{selectedMaterial.description}</p>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm">明るさ</Label>
-                <span className="text-sm text-muted-foreground">{formatPercent(brightness)}</span>
-              </div>
-              <Slider
-                value={[brightnessSlider]}
-                onValueChange={([v]) => setBrightnessSlider(v)}
-                min={-100}
-                max={100}
-                step={1}
-                disabled={isDirectMode}
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-sm">色相シフト</Label>
-                <span className="text-sm text-muted-foreground">{formatPercent(hue)}</span>
-              </div>
-              <Slider
-                value={[hueSlider]}
-                onValueChange={([v]) => setHueSlider(v)}
-                min={-100}
-                max={100}
-                step={1}
-                disabled={isDirectMode}
-              />
-            </div>
-          </div>
-        </div>
-
-        <DialogFooter className="border-t pt-4 mt-auto shrink-0">
-          <Button onClick={handleSave}>
-            保存
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// 名前のインライン編集（ダブルクリックで開始）
-// Enter / フォーカスアウトで確定、Esc でキャンセル。空の名前は無視する
-function InlineNameInput({
-  initialName,
-  onCommit,
-  onClose,
-}: {
-  initialName: string;
-  onCommit: (name: string) => void;
-  onClose: () => void;
-}) {
-  const [value, setValue] = useState(initialName);
-  const doneRef = useRef(false);
-
-  const finish = (commit: boolean) => {
-    if (doneRef.current) return;
-    doneRef.current = true;
-    const trimmed = value.trim();
-    if (commit && trimmed && trimmed !== initialName) {
-      onCommit(trimmed);
-    }
-    onClose();
-  };
-
-  return (
-    <Input
-      autoFocus
-      value={value}
-      onChange={(e) => setValue(e.target.value)}
-      onFocus={(e) => e.currentTarget.select()}
-      onBlur={() => finish(true)}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          finish(true);
-        } else if (e.key === 'Escape') {
-          e.preventDefault();
-          finish(false);
-        }
-      }}
-      onClick={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onMouseDown={(e) => e.stopPropagation()}
-      aria-label="名前"
-      className="h-6 flex-1 min-w-0 px-1.5 py-0 text-sm font-medium"
+    <LayerSettingsDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      layer={layer}
+      isPickingColor={isPickingColor}
+      onRename={(name) => updateLayerName(layerId, name)}
+      onTypeChange={(type) => updateLayerType(layerId, type)}
+      onColorChange={(color) => updateLayerColor(layerId, color)}
+      onColorCommit={saveToHistory}
+      onPickColor={() => startLayerColorPick(layerId)}
+      onOpacityChange={(opacity) => updateLayerOpacity(layerId, opacity)}
+      // ノイズの生成・リセットは 1 回の操作として履歴に残す（元に戻すでピクセルと設定が戻る）
+      onApplyNoise={({ brightness, hue, material }) =>
+        recordHistory(() =>
+          applyNoise(
+            layerId,
+            Math.abs(brightness),
+            Math.abs(hue),
+            brightness >= 0 ? 'positive' : 'negative',
+            hue >= 0 ? 'positive' : 'negative',
+            material
+          )
+        )
+      }
+      onResetNoise={() => recordHistory(() => resetNoise(layerId))}
     />
   );
 }

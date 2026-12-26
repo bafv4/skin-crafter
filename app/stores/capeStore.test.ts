@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAPE_HISTORY_MAX_ENTRIES, resetCape, startCapePersistence, useCapeStore } from './capeStore';
 import { createCape } from '../lib/cape';
+import { documentFromCape } from '../lib/capeLayers';
 import { loadStoredCape, saveStoredCape } from '../lib/capePersistence';
 import type { RGBA } from '../types/editor';
 
@@ -118,16 +119,16 @@ describe('保存（IndexedDB）', () => {
   it('保存したマントを読み込める（倍率と内容）', async () => {
     const cape = createCape(2);
     cape.data.set([1, 2, 3, 4], 0);
-    await saveStoredCape(cape);
+    await saveStoredCape(documentFromCape(cape));
     const loaded = await loadStoredCape();
     expect(loaded?.scale).toBe(2);
-    expect(Array.from(loaded!.data.subarray(0, 4))).toEqual([1, 2, 3, 4]);
+    expect(Array.from(loaded!.layers[0].data.subarray(0, 4))).toEqual([1, 2, 3, 4]);
   });
 
   it('起動時に保存済みのマントを読み込み、その後の変更を保存する', async () => {
     const saved = createCape(3);
     saved.data.set([9, 9, 9, 255], 0);
-    await saveStoredCape(saved);
+    await saveStoredCape(documentFromCape(saved));
 
     const stop = startCapePersistence();
     await vi.waitFor(() => expect(s().cape.scale).toBe(3));
@@ -138,7 +139,7 @@ describe('保存（IndexedDB）', () => {
     stop(); // 待っている保存をすぐ行う
     await vi.waitFor(async () => {
       const loaded = await loadStoredCape();
-      expect(Array.from(loaded!.data.subarray(4, 8))).toEqual([255, 0, 0, 255]);
+      expect(Array.from(loaded!.layers[0].data.subarray(4, 8))).toEqual([255, 0, 0, 255]);
     });
   });
 });

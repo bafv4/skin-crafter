@@ -86,7 +86,7 @@ function PlacingBar({ placing, cape }: { placing: PlacingImage; cape: CapeTextur
 
   const commit = () => {
     const pixels = rasterizePlacement(placing.image, placing.placement, cape, placing.smooth);
-    placeImage(pixels, placing.placement);
+    placeImage(pixels, placing.placement, placing.name);
     cancelPlacing();
   };
 
@@ -139,6 +139,20 @@ export function CapeCanvas() {
   const cape = useCapeStore((s) => s.cape);
   const version = useCapeStore((s) => s.version);
   const placing = useCapeStore((s) => s.placing);
+  const activeLayer = useCapeStore((s) => s.layers.find((l) => l.id === s.activeLayerId));
+  // レイヤーの基本色をキャンバスから取得している間（クリックで取得、Esc でやめる）
+  const pickLayer = useCapeStore((s) => s.layers.find((l) => l.id === s.colorPickLayerId));
+  const endColorPick = useCapeStore((s) => s.endColorPick);
+  const isPicking = pickLayer !== undefined;
+  useEffect(() => {
+    if (!isPicking) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') endColorPick();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPicking, endColorPick]);
+  useEffect(() => endColorPick, [endColorPick]);
   const activeTool = useEditorStore((s) => s.activeTool);
   const canvasBackground = useEditorStore((s) => s.canvasBackground);
 
@@ -308,6 +322,15 @@ export function CapeCanvas() {
       dragRef.current = { mode: 'pan', startClient: client, startPan: pan };
     } else if (e.button !== 0) {
       return;
+    } else if (pickLayer) {
+      const pos = toTexture(e.clientX, e.clientY);
+      const { getPixel, setBaseColor } = useCapeStore.getState();
+      const pixel = getPixel(pos.x, pos.y);
+      if (pixel && pixel.a > 0) {
+        setBaseColor(pickLayer.id, { ...pixel, a: 255 });
+        endColorPick();
+      }
+      return;
     } else if (placing) {
       const rect = containerRef.current!.getBoundingClientRect();
       const px = e.clientX - rect.left;
@@ -422,6 +445,11 @@ export function CapeCanvas() {
           <span className="text-xs tabular-nums text-muted-foreground">
             {cape.width}×{cape.height}（{cape.scale}x）
           </span>
+          {activeLayer && (
+            <span className="max-w-40 truncate text-xs text-muted-foreground" title="描き込むレイヤー">
+              {activeLayer.visible ? activeLayer.name : `${activeLayer.name}（非表示）`}
+            </span>
+          )}
           {hover && (
             <span className="rounded bg-muted px-1.5 py-0.5 text-xs tabular-nums">
               {hoveredRegion?.label ? `${hoveredRegion.label} ` : ''}({hover.x}, {hover.y})
@@ -482,11 +510,19 @@ export function CapeCanvas() {
       </div>
 
       {placing && <PlacingBar placing={placing} cape={cape} />}
+      {pickLayer && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-amber-50 px-4 py-2 text-xs dark:bg-amber-950/40">
+          <span>「{pickLayer.name}」の基本色を選択中：色の付いた部分をクリック</span>
+          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={endColorPick}>
+            キャンセル（Esc）
+          </Button>
+        </div>
+      )}
 
       <div
         ref={containerRef}
         className="relative flex-1 touch-none select-none overflow-hidden"
-        style={{ cursor: placing ? 'move' : activeTool === 'eyedropper' ? 'copy' : 'crosshair' }}
+        style={{ cursor: isPicking ? 'copy' : placing ? 'move' : activeTool === 'eyedropper' ? 'copy' : 'crosshair' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
