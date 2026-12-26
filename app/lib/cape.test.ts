@@ -5,7 +5,6 @@ import {
   MAX_CAPE_SCALE,
   capeFromPixels,
   capeSize,
-  compositeOver,
   createCape,
   detectCapeScale,
   downscaleLosesDetail,
@@ -92,21 +91,6 @@ describe('領域と配置', () => {
     expect(fitPlacement(200, 100, [1, 1, 10, 16], 'contain')).toEqual({ x: 1, y: 7, width: 10, height: 5 });
     expect(fitPlacement(200, 100, [1, 1, 10, 16], 'cover')).toEqual({ x: -10, y: 1, width: 32, height: 16 });
     expect(fitPlacement(200, 100, [1, 1, 10, 16], 'stretch')).toEqual({ x: 1, y: 1, width: 10, height: 16 });
-  });
-
-  it('compositeOver: 範囲の中だけ重ね、半透明は下の色と合成する', () => {
-    const dst = createCape(1);
-    setPx(dst, 0, 0, [0, 0, 255, 255]);
-    setPx(dst, 5, 5, [0, 0, 255, 255]);
-    const src = new Uint8ClampedArray(dst.data.length);
-    src.set([255, 0, 0, 128], 0); // (0,0) 半透明の赤
-    src.set([255, 0, 0, 255], (5 * 64 + 5) * 4); // (5,5) は範囲外
-    compositeOver(dst, src, { x: 0, y: 0, width: 2, height: 2 });
-    const [r, , b, a] = getPx(dst, 0, 0);
-    expect(a).toBe(255);
-    expect(r).toBeGreaterThan(120);
-    expect(b).toBeGreaterThan(120);
-    expect(getPx(dst, 5, 5)).toEqual([0, 0, 255, 255]);
   });
 });
 

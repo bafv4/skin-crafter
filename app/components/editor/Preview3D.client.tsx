@@ -413,9 +413,14 @@ function useCapeTexture(): THREE.DataTexture {
   const history = useCapeStore((state) => state.history);
   const historyIndex = useCapeStore((state) => state.historyIndex);
   const [texture, setTexture] = useState(() => buildCapeTexture(useCapeStore.getState().cape));
+  const builtVersionRef = useRef<number | null>(null);
   useEffect(() => {
+    // レイヤーの名前など、見た目が変わらない変更では作り直さない
+    if (builtVersionRef.current === useCapeStore.getState().version) return;
     const id = requestAnimationFrame(() => {
-      setTexture(buildCapeTexture(useCapeStore.getState().cape));
+      const { cape: current, version } = useCapeStore.getState();
+      builtVersionRef.current = version;
+      setTexture(buildCapeTexture(current));
       invalidate();
     });
     return () => cancelAnimationFrame(id);

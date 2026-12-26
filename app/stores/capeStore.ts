@@ -9,6 +9,7 @@ import { create } from 'zustand';
 import {
   type CapeTexture,
   type Placement,
+  type Rect,
   CAPE_REGIONS,
   capeSize,
   clampCapeScale,
@@ -20,7 +21,6 @@ import {
   type CapeDocument,
   type CapeLayer,
   type CapeNoiseSettings,
-  type Rect,
   applyLayerNoise,
   composeDocument,
   compositeLayers,
@@ -28,12 +28,12 @@ import {
   documentFromCape,
   fillLayerColor,
   maxCapeLayers,
-  mergeLayerData,
-  nextRev,
   resizeLayers,
   splitLayerByColor,
+  touchPixels,
 } from '../lib/capeLayers';
-import type { LayerType, RGBA } from '../types/editor';
+import { rgbaEqual } from '../lib/layerComposite';
+import type { RGBA } from '../types/editor';
 import { createCapeSaver, loadStoredCape } from '../lib/capePersistence';
 
 interface CapePatch {
@@ -74,8 +74,6 @@ interface CapeState {
   layers: CapeLayer[];
   activeLayerId: string | null;
   placing: PlacingImage | null;
-  // 基本色をキャンバスから取得しているレイヤー
-  colorPickLayerId: string | null;
   // Minecraft のキャッシュで差し替えるマントのファイル名（テクスチャのハッシュ）
   targetHash: string | null;
   version: number;
@@ -92,7 +90,7 @@ interface CapeState {
 
   setActiveLayer: (id: string | null) => void;
   // 上限に達していて追加できなければ null
-  addLayer: (init?: { name?: string; layerType?: LayerType; baseColor?: RGBA }) => string | null;
+  addLayer: (init?: Partial<CapeLayer>) => string | null;
   duplicateLayer: (id: string) => string | null;
   deleteLayer: (id: string) => void;
   // index は、動かすレイヤーを除いた一覧での位置（0 = 一番手前）
@@ -110,8 +108,6 @@ interface CapeState {
   setBaseColor: (id: string, color: RGBA, options?: { commit?: boolean }) => void;
   applyNoise: (id: string, settings: CapeNoiseSettings) => void;
   resetNoise: (id: string) => void;
-  startColorPick: (id: string) => void;
-  endColorPick: () => void;
 
   // 画像（マント全体と同じ大きさの RGBA）の clip の範囲を、新しいレイヤーとして重ねる
   // （レイヤーを増やせなければ、選択中のレイヤーに描き込む）
@@ -207,15 +203,29 @@ export const useCapeStore = create<CapeState>()((set, get) => {
   const patchLayer = (id: string, changes: Partial<CapeLayer>) =>
     get().layers.map((l) => (l.id === id ? { ...l, ...changes } : l));
 
-  // レイヤーの一覧などを変え、合成し直す（recomposite: 範囲。省略すると全体、null ならしない）
-  const apply = (changes: Partial<Pick<CapeState, 'layers' | 'activeLayerId'>>, recomposite?: Rect | null) => {
-    if (recomposite !== null) compositeLayers(get().cape, changes.layers ?? get().layers, recomposite);
-    set((s) => ({ ...changes, version: s.version + 1 }));
+  // 状態を doc にする。重なり方が変わらなければ dirty（ピクセルを書き換えた範囲）だけ、変わったら全体を合成し直す。
+  // 見た目が変わらない変更（名前など）では version を進めない（再描画しない）
+  const install = (doc: CapeDocument, dirty: Rect | null = null) => {
+    const { cape, layers } = get();
+    const sameScale = doc.scale === cape.scale;
+    const area = sameScale && sameStack(layers, doc.layers) ? dirty : undefined;
+    const nextCape = sameScale ? cape : createCape(doc.scale);
+    if (area !== null) compositeLayers(nextCape, doc.layers, area);
+    set((s) => ({
+      cape: nextCape,
+      layers: doc.layers,
+      activeLayerId: doc.activeLayerId,
+      version: area === null ? s.version : s.version + 1,
+    }));
   };
+  const apply = (changes: Partial<CapeDocument>, dirty: Rect | null = null) =>
+    install({ ...toDocument(get()), ...changes }, dirty);
 
-  // 履歴 1 件になる操作（構造の変更）
-  const transact = (changes: Partial<Pick<CapeState, 'layers' | 'activeLayerId'>>) => {
+  // 履歴 1 件になる操作。描画の途中なら先に確定し、その後の状態を update に渡す（null を返せば何もしない）
+  const transact = (update: (doc: CapeDocument) => Partial<CapeDocument> | null) => {
     get().commitEdit();
+    const changes = update(toDocument(get()));
+    if (!changes) return;
     get().beginEdit();
     apply(changes);
     get().commitEdit();
@@ -227,8 +237,17 @@ export const useCapeStore = create<CapeState>()((set, get) => {
     get().beginEdit();
     edit!.pixels ??= { layerId: layer.id, before: layer.data.slice(), dirty: null };
   };
-  const markDirty = (rect: Rect) => {
+  const markDirty = (layer: CapeLayer, rect: Rect) => {
+    touchPixels(layer.data);
     edit!.pixels!.dirty = unionRect(edit!.pixels!.dirty, rect);
+  };
+
+  // レイヤー全体のピクセルを塗り替え、設定も変える（recolor は塗り替えた範囲を返す）
+  const recolorLayer = (layer: CapeLayer, changes: Partial<CapeLayer>, recolor: () => Rect | null) => {
+    beginPixels(layer);
+    const rect = recolor();
+    if (rect) markDirty(layer, rect);
+    apply({ layers: patchLayer(layer.id, changes) }, rect);
   };
 
   // 描き込むレイヤー。選ばれていなければ作る（消しゴムでは作らない）
@@ -269,29 +288,20 @@ export const useCapeStore = create<CapeState>()((set, get) => {
       }
     }
     const rect = { x: l, y: t, width: r - l + 1, height: b - t + 1 };
-    markDirty(rect);
+    markDirty(layer, rect);
     return rect;
   };
 
   // 履歴の片側の状態にする
   const restore = (patch: CapePatch, side: 'before' | 'after', historyIndex: number) => {
-    const doc = patch[side];
-    let { layers } = doc;
-    let area: Rect | undefined;
-    if (patch.pixels) {
-      const { layerId, rect } = patch.pixels;
-      const layer = layers.find((l) => l.id === layerId);
-      if (layer) {
-        pasteRect(layer.data, capeSize(doc.scale).width, rect, patch.pixels[side]);
-        layers = layers.map((l) => (l === layer ? { ...l, rev: nextRev() } : l));
-      }
-      // ピクセルだけの変更なら、その範囲だけ合成し直す
-      if (onlyPixelsChanged(patch)) area = rect;
+    const { [side]: doc, pixels } = patch;
+    const layer = pixels && doc.layers.find((l) => l.id === pixels.layerId);
+    if (layer) {
+      pasteRect(layer.data, capeSize(doc.scale).width, pixels.rect, pixels[side]);
+      touchPixels(layer.data);
     }
-    const { cape } = get();
-    const nextCape = doc.scale === cape.scale ? cape : createCape(doc.scale);
-    compositeLayers(nextCape, layers, area);
-    set((s) => ({ cape: nextCape, layers, activeLayerId: doc.activeLayerId, historyIndex, version: s.version + 1 }));
+    install(doc, pixels?.rect);
+    set({ historyIndex });
   };
 
   return {
@@ -299,7 +309,6 @@ export const useCapeStore = create<CapeState>()((set, get) => {
     layers: initialDocument.layers,
     activeLayerId: initialDocument.activeLayerId,
     placing: null,
-    colorPickLayerId: null,
     targetHash: null,
     version: 0,
     history: [],
@@ -350,7 +359,6 @@ export const useCapeStore = create<CapeState>()((set, get) => {
         // 同じ色で塗っただけなら変更とみなさない
         if (before.some((v, i) => v !== after[i])) {
           pixels = { layerId: layer.id, rect, before, after };
-          set({ layers: patchLayer(layer.id, { rev: nextRev() }) });
         }
       }
       const after = toDocument(get());
@@ -365,76 +373,78 @@ export const useCapeStore = create<CapeState>()((set, get) => {
     },
 
     addLayer: (init = {}) => {
-      const { layers, cape, activeLayerId } = get();
-      if (layers.length >= maxCapeLayers(cape.scale)) return null;
-      const layer = createCapeLayer(cape.scale, { name: `レイヤー ${layers.length + 1}`, ...init });
-      // 選択中のレイヤーのすぐ手前に入れる
-      const at = Math.max(0, layers.findIndex((l) => l.id === activeLayerId));
-      transact({ layers: spliced(layers, at, 0, layer), activeLayerId: layer.id });
-      return layer.id;
+      let id: string | null = null;
+      transact(({ scale, layers, activeLayerId }) => {
+        if (layers.length >= maxCapeLayers(scale)) return null;
+        const layer = createCapeLayer(scale, { name: `レイヤー ${layers.length + 1}`, ...init });
+        id = layer.id;
+        // 選択中のレイヤーのすぐ手前に入れる
+        const at = Math.max(0, layers.findIndex((l) => l.id === activeLayerId));
+        return { layers: spliced(layers, at, 0, layer), activeLayerId: id };
+      });
+      return id;
     },
 
     duplicateLayer: (id) => {
-      get().commitEdit();
-      const { layers, cape } = get();
-      const index = layers.findIndex((l) => l.id === id);
-      if (index === -1 || layers.length >= maxCapeLayers(cape.scale)) return null;
-      const { id: _id, rev: _rev, ...source } = layers[index];
-      const copy = createCapeLayer(cape.scale, { ...source, name: `${source.name} のコピー`, data: source.data.slice() });
-      transact({ layers: spliced(layers, index, 0, copy), activeLayerId: copy.id });
-      return copy.id;
+      let copyId: string | null = null;
+      transact(({ scale, layers }) => {
+        const index = layers.findIndex((l) => l.id === id);
+        if (index === -1 || layers.length >= maxCapeLayers(scale)) return null;
+        const { id: _id, ...source } = layers[index];
+        const copy = createCapeLayer(scale, { ...source, name: `${source.name} のコピー`, data: source.data.slice() });
+        copyId = copy.id;
+        return { layers: spliced(layers, index, 0, copy), activeLayerId: copyId };
+      });
+      return copyId;
     },
 
-    deleteLayer: (id) => {
-      get().commitEdit();
-      const { layers, activeLayerId } = get();
-      const index = layers.findIndex((l) => l.id === id);
-      if (index === -1) return;
-      const rest = spliced(layers, index, 1);
-      const neighbor = rest[Math.min(index, rest.length - 1)]?.id ?? null;
-      transact({ layers: rest, activeLayerId: activeLayerId === id ? neighbor : activeLayerId });
-    },
+    deleteLayer: (id) =>
+      transact(({ layers, activeLayerId }) => {
+        const index = layers.findIndex((l) => l.id === id);
+        if (index === -1) return null;
+        const rest = spliced(layers, index, 1);
+        const neighbor = rest[Math.min(index, rest.length - 1)]?.id ?? null;
+        return { layers: rest, activeLayerId: activeLayerId === id ? neighbor : activeLayerId };
+      }),
 
-    moveLayer: (id, index) => {
-      get().commitEdit();
-      const { layers } = get();
-      const layer = findLayer(id);
-      if (!layer) return;
-      const next = layers.filter((l) => l !== layer);
-      next.splice(Math.max(0, Math.min(next.length, index)), 0, layer);
-      if (next.some((l, i) => l !== layers[i])) transact({ layers: next });
-    },
+    moveLayer: (id, index) =>
+      transact(({ layers }) => {
+        const from = layers.findIndex((l) => l.id === id);
+        if (from === -1) return null;
+        const rest = spliced(layers, from, 1);
+        const to = Math.max(0, Math.min(rest.length, index));
+        return to === from ? null : { layers: spliced(rest, to, 0, layers[from]) };
+      }),
 
-    mergeDown: (id) => {
-      get().commitEdit();
-      const { layers, cape } = get();
-      const index = layers.findIndex((l) => l.id === id);
-      const front = layers[index];
-      const back = layers[index + 1];
-      // 非表示のレイヤーを混ぜると見た目が変わるので、どちらも表示しているときだけ
-      if (!front || !back || !front.visible || !back.visible) return;
-      const sameColor = front.layerType === 'singleColor' && back.layerType === 'singleColor'
-        && (['r', 'g', 'b', 'a'] as const).every((c) => front.baseColor[c] === back.baseColor[c]);
-      const merged: CapeLayer = {
-        ...back,
-        data: mergeLayerData(front, back, cape.scale),
-        rev: nextRev(),
-        opacity: 100,
-        layerType: sameColor ? 'singleColor' : 'direct',
-      };
-      transact({ layers: spliced(layers, index, 2, merged), activeLayerId: merged.id });
-    },
+    mergeDown: (id) =>
+      transact(({ scale, layers }) => {
+        const index = layers.findIndex((l) => l.id === id);
+        const front = layers[index];
+        const back = layers[index + 1];
+        // 非表示のレイヤーを混ぜると見た目が変わるので、どちらも表示しているときだけ
+        if (!front || !back || !front.visible || !back.visible) return null;
+        const sameColor = front.layerType === 'singleColor' && back.layerType === 'singleColor'
+          && rgbaEqual(front.baseColor, back.baseColor);
+        const merged: CapeLayer = {
+          ...back,
+          data: composeDocument({ scale, layers: [front, back] }).data,
+          opacity: 100,
+          layerType: sameColor ? 'singleColor' : 'direct',
+        };
+        return { layers: spliced(layers, index, 2, merged), activeLayerId: merged.id };
+      }),
 
     splitByColor: (id, threshold) => {
-      get().commitEdit();
-      const { layers, cape } = get();
-      const index = layers.findIndex((l) => l.id === id);
-      if (index === -1) return 0;
-      const room = maxCapeLayers(cape.scale) - layers.length + 1;
-      const pieces = splitLayerByColor(layers[index], cape.scale, threshold, Math.min(16, room));
-      if (pieces.length === 0) return 0;
-      transact({ layers: spliced(layers, index, 1, ...pieces), activeLayerId: pieces[0].id });
-      return pieces.length;
+      let count = 0;
+      transact(({ scale, layers }) => {
+        const index = layers.findIndex((l) => l.id === id);
+        if (index === -1) return null;
+        const room = maxCapeLayers(scale) - layers.length + 1;
+        const pieces = splitLayerByColor(layers[index], scale, threshold, Math.min(16, room));
+        count = pieces.length;
+        return count === 0 ? null : { layers: spliced(layers, index, 1, ...pieces), activeLayerId: pieces[0].id };
+      });
+      return count;
     },
 
     updateLayer: (id, changes, { commit = true } = {}) => {
@@ -444,7 +454,7 @@ export const useCapeStore = create<CapeState>()((set, get) => {
       const next = { ...changes };
       if (next.opacity !== undefined) next.opacity = Math.max(0, Math.min(100, next.opacity));
       if ((Object.keys(next) as (keyof typeof next)[]).some((key) => next[key] !== layer[key])) {
-        apply({ layers: patchLayer(id, next) }, 'visible' in next || 'opacity' in next ? undefined : null);
+        apply({ layers: patchLayer(id, next) });
       }
       if (commit) get().commitEdit();
     },
@@ -452,15 +462,13 @@ export const useCapeStore = create<CapeState>()((set, get) => {
     setBaseColor: (id, color, { commit = true } = {}) => {
       const layer = findLayer(id);
       if (!layer) return;
-      let rect: Rect | null = null;
+      const changes = { baseColor: { ...color } };
       if (layer.layerType === 'singleColor') {
-        beginPixels(layer);
-        rect = fillLayerColor(layer.data, get().cape.scale, color);
-        if (rect) markDirty(rect);
+        recolorLayer(layer, changes, () => fillLayerColor(layer.data, get().cape.scale, color));
       } else {
         get().beginEdit();
+        apply({ layers: patchLayer(id, changes) });
       }
-      apply({ layers: patchLayer(id, { baseColor: { ...color } }) }, rect);
       if (commit) get().commitEdit();
     },
 
@@ -468,10 +476,9 @@ export const useCapeStore = create<CapeState>()((set, get) => {
       get().commitEdit();
       const layer = findLayer(id);
       if (!layer || layer.layerType !== 'singleColor') return;
-      beginPixels(layer);
-      const rect = applyLayerNoise(layer.data, get().cape.scale, layer.baseColor, settings);
-      if (rect) markDirty(rect);
-      apply({ layers: patchLayer(id, { noiseSettings: { ...settings } }) }, rect);
+      recolorLayer(layer, { noiseSettings: { ...settings } }, () =>
+        applyLayerNoise(layer.data, get().cape.scale, layer.baseColor, settings)
+      );
       get().commitEdit();
     },
 
@@ -479,73 +486,39 @@ export const useCapeStore = create<CapeState>()((set, get) => {
       get().commitEdit();
       const layer = findLayer(id);
       if (!layer) return;
-      beginPixels(layer);
-      const rect = fillLayerColor(layer.data, get().cape.scale, layer.baseColor);
-      if (rect) markDirty(rect);
-      apply({ layers: patchLayer(id, { noiseSettings: { brightness: 0, hue: 0 } }) }, rect);
+      recolorLayer(layer, { noiseSettings: { brightness: 0, hue: 0 } }, () =>
+        fillLayerColor(layer.data, get().cape.scale, layer.baseColor)
+      );
       get().commitEdit();
     },
-
-    startColorPick: (id) => {
-      get().commitEdit();
-      set({ colorPickLayerId: id });
-    },
-    endColorPick: () => set({ colorPickLayerId: null }),
 
     placeImage: (pixels, clip, name = '画像') => {
-      get().commitEdit();
-      const { cape, layers, activeLayerId } = get();
-      const rect = {
-        x: Math.max(0, clip.x),
-        y: Math.max(0, clip.y),
-        width: Math.min(cape.width, clip.x + clip.width) - Math.max(0, clip.x),
-        height: Math.min(cape.height, clip.y + clip.height) - Math.max(0, clip.y),
-      };
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const image = createCapeLayer(cape.scale, { name });
-      pasteRect(image.data, cape.width, rect, copyRect(pixels, cape.width, rect));
-      if (layers.length < maxCapeLayers(cape.scale)) {
-        const at = Math.max(0, layers.findIndex((l) => l.id === activeLayerId));
-        transact({ layers: spliced(layers, at, 0, image), activeLayerId: image.id });
-        return;
+      const { width, height, scale } = get().cape;
+      const x0 = Math.max(0, clip.x);
+      const x1 = Math.min(width, clip.x + clip.width);
+      const y0 = Math.max(0, clip.y);
+      const y1 = Math.min(height, clip.y + clip.height);
+      if (x0 >= x1 || y0 >= y1) return;
+      const image = createCapeLayer(scale, { name });
+      for (let y = y0; y < y1; y++) {
+        image.data.set(pixels.subarray((y * width + x0) * 4, (y * width + x1) * 4), (y * width + x0) * 4);
       }
-      const target = findLayer(activeLayerId) ?? layers[0];
-      transact({
-        layers: patchLayer(target.id, {
-          data: mergeLayerData(image, { ...target, opacity: 100 }, cape.scale),
-          rev: nextRev(),
-          layerType: 'direct',
-        }),
+      if (get().addLayer(image)) return;
+      transact(({ layers, activeLayerId }) => {
+        const target = findLayer(activeLayerId) ?? layers[0];
+        const { data } = composeDocument({ scale, layers: [image, { ...target, visible: true, opacity: 100 }] });
+        return { layers: patchLayer(target.id, { data, layerType: 'direct' }) };
       });
     },
 
-    replaceCape: (next) => {
-      get().commitEdit();
-      const before = toDocument(get());
-      const after = documentFromCape(next);
-      set((s) => ({
-        ...pushPatch(s, { before, after, pixels: null }),
-        cape: composeDocument(after),
-        layers: after.layers,
-        activeLayerId: after.activeLayerId,
-        version: s.version + 1,
-      }));
-    },
+    replaceCape: (next) => transact(() => documentFromCape(next)),
 
     setScale: (scale) => {
-      get().commitEdit();
-      const { cape, layers } = get();
       const next = clampCapeScale(scale);
-      if (next === cape.scale) return true;
-      if (layers.length > maxCapeLayers(next)) return false;
-      const before = toDocument(get());
-      const after = { ...before, scale: next, layers: resizeLayers(layers, cape.scale, next) };
-      set((s) => ({
-        ...pushPatch(s, { before, after, pixels: null }),
-        cape: composeDocument(after),
-        layers: after.layers,
-        version: s.version + 1,
-      }));
+      if (get().layers.length > maxCapeLayers(next)) return false;
+      transact((doc) =>
+        next === doc.scale ? null : { scale: next, layers: resizeLayers(doc.layers, doc.scale, next) }
+      );
       return true;
     },
 
@@ -604,13 +577,12 @@ export const useCapeStore = create<CapeState>()((set, get) => {
   };
 });
 
-// 並び・枚数・表示・不透明度が同じで、ピクセルだけが変わったか
-function onlyPixelsChanged({ before, after }: CapePatch): boolean {
-  return before.scale === after.scale && before.layers.length === after.layers.length
-    && before.layers.every((l, i) => {
-      const other = after.layers[i];
-      return l.id === other.id && l.data === other.data && l.visible === other.visible && l.opacity === other.opacity;
-    });
+// 重なり方（並び・ピクセルの配列・表示・不透明度）が同じか。同じなら合成結果は変わらない
+function sameStack(a: readonly CapeLayer[], b: readonly CapeLayer[]): boolean {
+  return a === b || (a.length === b.length && a.every((l, i) => {
+    const other = b[i];
+    return l.data === other.data && l.visible === other.visible && l.opacity === other.opacity;
+  }));
 }
 
 export function getCapeDocument(): CapeDocument {
@@ -625,7 +597,6 @@ export function resetCapeDocument(doc: CapeDocument) {
     layers: doc.layers,
     activeLayerId: doc.activeLayerId,
     placing: null,
-    colorPickLayerId: null,
     history: [],
     historyIndex: -1,
     version: s.version + 1,
@@ -658,7 +629,7 @@ export function startCapePersistence(): () => void {
       // 読み込み中にすでに編集されていれば、そちらを優先する
       if (stored && useCapeStore.getState().history.length === 0) resetCapeDocument(stored);
       unsubscribe = useCapeStore.subscribe((state, prev) => {
-        // 描画の確定（commitEdit）は version を進めず layers だけを変えるので、両方を見る
+        // version は見た目が変わったときだけ進むので、名前などの変更のために layers も見る
         if (state.version !== prev.version || state.layers !== prev.layers || state.activeLayerId !== prev.activeLayerId) {
           saver.schedule();
         }

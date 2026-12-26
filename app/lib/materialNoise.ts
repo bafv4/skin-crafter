@@ -1,134 +1,37 @@
 // レイヤーのノイズ（スキン・マント共通）: 基本色から、素材ごとのくせをつけて 1 ピクセル分の色を作る
 import type { MaterialType, RGBA } from '../types/editor';
+import { hslToRgb, rgbToHsl } from './noiseGenerator';
 
 // Noise direction type
-export type NoiseDirection = 'both' | 'positive' | 'negative';
+type NoiseDirection = 'both' | 'positive' | 'negative';
 
-// Apply brightness noise to a color
-function applyBrightnessNoise(color: RGBA, intensity: number, direction: NoiseDirection = 'both'): RGBA {
-  let variation: number;
-  if (direction === 'positive') {
-    variation = Math.random() * intensity * 2.55;
-  } else if (direction === 'negative') {
-    variation = -Math.random() * intensity * 2.55;
-  } else {
-    variation = ((Math.random() - 0.5) * 2 * intensity * 2.55);
-  }
-  return {
-    r: Math.max(0, Math.min(255, Math.round(color.r + variation))),
-    g: Math.max(0, Math.min(255, Math.round(color.g + variation))),
-    b: Math.max(0, Math.min(255, Math.round(color.b + variation))),
-    a: color.a,
-  };
+// max までの乱数。向きに応じて 0〜max、-max〜0、-max〜max
+function randomIn(direction: NoiseDirection, max: number): number {
+  if (direction === 'positive') return Math.random() * max;
+  if (direction === 'negative') return -Math.random() * max;
+  return (Math.random() - 0.5) * 2 * max;
 }
 
-// Apply hue shift to a color
-function applyHueShift(color: RGBA, intensity: number, direction: NoiseDirection = 'both'): RGBA {
-  const r = color.r / 255;
-  const g = color.g / 255;
-  const b = color.b / 255;
-
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-
-  if (max === min) {
-    return color;
-  }
-
-  const d = max - min;
-  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-
-  let h = 0;
-  if (max === r) {
-    h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  } else if (max === g) {
-    h = ((b - r) / d + 2) / 6;
-  } else {
-    h = ((r - g) / d + 4) / 6;
-  }
-
-  let shift: number;
-  if (direction === 'positive') {
-    shift = Math.random() * (intensity / 100) * 0.1;
-  } else if (direction === 'negative') {
-    shift = -Math.random() * (intensity / 100) * 0.1;
-  } else {
-    shift = (Math.random() - 0.5) * 2 * (intensity / 100) * 0.1;
-  }
-  h = (h + shift + 1) % 1;
-
-  const hue2rgb = (p: number, q: number, t: number) => {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-    return p;
-  };
-
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-
-  return {
-    r: Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
-    g: Math.round(hue2rgb(p, q, h) * 255),
-    b: Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
-    a: color.a,
-  };
+function applyBrightnessNoise(color: RGBA, intensity: number, direction: NoiseDirection): RGBA {
+  const variation = randomIn(direction, intensity * 2.55);
+  const shift = (v: number) => Math.max(0, Math.min(255, Math.round(v + variation)));
+  return { r: shift(color.r), g: shift(color.g), b: shift(color.b), a: color.a };
 }
 
-// Apply saturation shift
-function applySaturationShift(color: RGBA, intensity: number, direction: NoiseDirection = 'both'): RGBA {
-  const r = color.r / 255;
-  const g = color.g / 255;
-  const b = color.b / 255;
+// 色相・彩度を変える。灰色（彩度 0）には色味を付けない
+function applyHueShift(color: RGBA, intensity: number, direction: NoiseDirection): RGBA {
+  const [h, s, l] = rgbToHsl(color.r, color.g, color.b);
+  if (s === 0) return color;
+  const [r, g, b] = hslToRgb((h + randomIn(direction, (intensity / 100) * 0.1) + 1) % 1, s, l);
+  return { r, g, b, a: color.a };
+}
 
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  const l = (max + min) / 2;
-
-  if (max === min) return color;
-
-  const d = max - min;
-  let s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-  let h = 0;
-  if (max === r) {
-    h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
-  } else if (max === g) {
-    h = ((b - r) / d + 2) / 6;
-  } else {
-    h = ((r - g) / d + 4) / 6;
-  }
-
-  let shift: number;
-  if (direction === 'positive') {
-    shift = Math.random() * (intensity / 100) * 0.3;
-  } else if (direction === 'negative') {
-    shift = -Math.random() * (intensity / 100) * 0.3;
-  } else {
-    shift = (Math.random() - 0.5) * 2 * (intensity / 100) * 0.3;
-  }
-  s = Math.max(0, Math.min(1, s + shift));
-
-  const hue2rgb = (p: number, q: number, t: number) => {
-    if (t < 0) t += 1;
-    if (t > 1) t -= 1;
-    if (t < 1 / 6) return p + (q - p) * 6 * t;
-    if (t < 1 / 2) return q;
-    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
-    return p;
-  };
-
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-
-  return {
-    r: Math.round(hue2rgb(p, q, h + 1 / 3) * 255),
-    g: Math.round(hue2rgb(p, q, h) * 255),
-    b: Math.round(hue2rgb(p, q, h - 1 / 3) * 255),
-    a: color.a,
-  };
+function applySaturationShift(color: RGBA, intensity: number, direction: NoiseDirection): RGBA {
+  const [h, s, l] = rgbToHsl(color.r, color.g, color.b);
+  if (s === 0) return color;
+  const shifted = Math.max(0, Math.min(1, s + randomIn(direction, (intensity / 100) * 0.3)));
+  const [r, g, b] = hslToRgb(h, shifted, l);
+  return { r, g, b, a: color.a };
 }
 
 // Material-specific noise application

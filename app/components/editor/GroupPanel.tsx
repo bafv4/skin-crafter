@@ -1,7 +1,7 @@
-import { useState, memo, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, memo, useCallback, useMemo, useEffect } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useStoreWithEqualityFn } from 'zustand/traditional';
-import { Pipette, Plus, Trash2, Wand2, Merge, GitMerge, RefreshCw, GripVertical, ChevronRight, ChevronDown, FolderPlus, Palette, PaintBucket, Settings2, Eye, EyeOff, Copy, MoreHorizontal } from 'lucide-react';
+import { Plus, Trash2, Merge, GitMerge, GripVertical, ChevronRight, ChevronDown, FolderPlus, Palette, Settings2, Eye, EyeOff, Copy, MoreHorizontal } from 'lucide-react';
 import { Button } from '@components/ui/button';
 import { Input } from '@components/ui/input';
 import { Label } from '@components/ui/label';
@@ -55,7 +55,7 @@ import { useEditorStore } from '../../stores/editorStore';
 import { sortFrontToBack } from '../../lib/layerComposite';
 import { InlineNameInput } from './InlineNameInput';
 import { LayerSettingsDialog } from './LayerSettingsDialog';
-import { rgbaToHex, type RGBA, type Layer, type LayerGroup, type MaterialType } from '../../types/editor';
+import { rgbaToHex, type Layer, type LayerGroup } from '../../types/editor';
 
 // Drag and drop context
 interface DragState {

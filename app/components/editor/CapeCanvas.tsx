@@ -141,8 +141,9 @@ export function CapeCanvas() {
   const placing = useCapeStore((s) => s.placing);
   const activeLayer = useCapeStore((s) => s.layers.find((l) => l.id === s.activeLayerId));
   // レイヤーの基本色をキャンバスから取得している間（クリックで取得、Esc でやめる）
-  const pickLayer = useCapeStore((s) => s.layers.find((l) => l.id === s.colorPickLayerId));
-  const endColorPick = useCapeStore((s) => s.endColorPick);
+  const pickTarget = useEditorStore((s) => s.layerColorPickTarget);
+  const endColorPick = useEditorStore((s) => s.endLayerColorPick);
+  const pickLayer = useCapeStore((s) => s.layers.find((l) => l.id === pickTarget));
   const isPicking = pickLayer !== undefined;
   useEffect(() => {
     if (!isPicking) return;
@@ -152,7 +153,6 @@ export function CapeCanvas() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isPicking, endColorPick]);
-  useEffect(() => endColorPick, [endColorPick]);
   const activeTool = useEditorStore((s) => s.activeTool);
   const canvasBackground = useEditorStore((s) => s.canvasBackground);
 
@@ -522,7 +522,7 @@ export function CapeCanvas() {
       <div
         ref={containerRef}
         className="relative flex-1 touch-none select-none overflow-hidden"
-        style={{ cursor: isPicking ? 'copy' : placing ? 'move' : activeTool === 'eyedropper' ? 'copy' : 'crosshair' }}
+        style={{ cursor: placing && !isPicking ? 'move' : activeTool === 'eyedropper' ? 'copy' : 'crosshair' }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

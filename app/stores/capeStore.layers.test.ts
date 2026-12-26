@@ -22,7 +22,7 @@ const draw = (x0: number, y0: number, x1: number, y1: number, c: RGBA | null) =>
 const snapshot = () => JSON.stringify({
   cape: [s().cape.scale, Array.from(s().cape.data)],
   active: s().activeLayerId,
-  layers: s().layers.map(({ data, rev: _rev, ...l }) => [l, Array.from(data)]),
+  layers: s().layers.map(({ data, ...l }) => [l, Array.from(data)]),
 });
 
 beforeEach(() => resetCape(createCape(1)));
@@ -207,7 +207,7 @@ describe('上限と保存', () => {
     draw(0, 0, 0, 0, BLUE);
     s().updateLayer(s().activeLayerId!, { opacity: 70 });
     await saveStoredCape(getCapeDocument());
-    const strip = (doc: ReturnType<typeof getCapeDocument>) => doc.layers.map(({ rev: _rev, data, ...l }) => ({ ...l, data: Array.from(data) }));
+    const strip = (doc: ReturnType<typeof getCapeDocument>) => doc.layers.map(({ data, ...l }) => ({ ...l, data: Array.from(data) }));
     expect(strip((await loadStoredCape())!)).toEqual(strip(getCapeDocument()));
     s().deleteLayer(s().layers[0].id);
     await saveStoredCape(getCapeDocument());

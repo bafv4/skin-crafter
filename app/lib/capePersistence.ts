@@ -2,7 +2,7 @@
 // マントは 1 枚のレイヤーで最大 4096×2048（約 32MB）になるので、JSON にせず RGBA 配列のまま、変わったレイヤーだけを保存し、
 // 描画のたびではなく、変更が落ち着いてから（DEBOUNCE_MS 後）書き込む
 import { capeFromPixels, capeSize } from './cape';
-import { documentFromCape, nextRev, type CapeDocument, type CapeLayer } from './capeLayers';
+import { documentFromCape, pixelsRevision, type CapeDocument, type CapeLayer } from './capeLayers';
 
 const DB_NAME = 'skin-crafter-cape';
 const STORE = 'cape';
@@ -13,7 +13,7 @@ export const CAPE_SAVE_DEBOUNCE_MS = 800;
 interface StoredDocument {
   scale: number;
   activeLayerId: string | null;
-  layers: Omit<CapeLayer, 'data' | 'rev'>[];
+  layers: Omit<CapeLayer, 'data'>[];
 }
 
 interface StoredCape {
@@ -65,12 +65,14 @@ export async function loadStoredCape(): Promise<CapeDocument | null> {
     return cape ? documentFromCape(cape) : null;
   }
   const { width, height } = capeSize(doc.scale);
-  const layers: CapeLayer[] = [];
-  for (const meta of doc.layers) {
-    const data = await run<Uint8ClampedArray | undefined>('readonly', (store) => store.get(layerKey(meta.id)));
-    if (data?.length === width * height * 4) layers.push({ ...meta, data, rev: nextRev() });
-  }
-  savedRevs = new Map(layers.map((l) => [l.id, l.rev]));
+  const pixels = await Promise.all(
+    doc.layers.map(({ id }) => run<Uint8ClampedArray | undefined>('readonly', (store) => store.get(layerKey(id))))
+  );
+  const layers = doc.layers.flatMap((meta, i): CapeLayer[] => {
+    const data = pixels[i];
+    return data?.length === width * height * 4 ? [{ ...meta, data }] : [];
+  });
+  savedRevs = new Map(layers.map((l) => [l.id, pixelsRevision(l.data)]));
   return { scale: doc.scale, layers, activeLayerId: doc.activeLayerId };
 }
 
@@ -85,7 +87,7 @@ export function saveStoredCape(doc: CapeDocument): Promise<void> {
 }
 
 async function writeDocument(doc: CapeDocument): Promise<void> {
-  const revs = new Map(doc.layers.map((l) => [l.id, l.rev]));
+  const revs = new Map(doc.layers.map((l) => [l.id, pixelsRevision(l.data)]));
   await run('readwrite', (store) => {
     const keys = store.getAllKeys();
     keys.onsuccess = () => {
@@ -93,7 +95,7 @@ async function writeDocument(doc: CapeDocument): Promise<void> {
       const existing = new Set(keys.result.map(String));
       for (const layer of doc.layers) {
         const key = layerKey(layer.id);
-        if (savedRevs.get(layer.id) !== layer.rev || !existing.has(key)) store.put(layer.data, key);
+        if (savedRevs.get(layer.id) !== revs.get(layer.id) || !existing.has(key)) store.put(layer.data, key);
         existing.delete(key);
       }
       // 使わなくなったレイヤーと、レイヤーに対応する前の保存を消す
@@ -101,7 +103,7 @@ async function writeDocument(doc: CapeDocument): Promise<void> {
       const stored: StoredDocument = {
         scale: doc.scale,
         activeLayerId: doc.activeLayerId,
-        layers: doc.layers.map(({ data: _data, rev: _rev, ...meta }) => meta),
+        layers: doc.layers.map(({ data: _data, ...meta }) => meta),
       };
       store.put(stored, DOCUMENT_KEY);
     };

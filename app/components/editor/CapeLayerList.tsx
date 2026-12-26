@@ -1,5 +1,5 @@
 // マントのレイヤー一覧（追加・並べ替え・表示・統合・色で分割・レイヤー設定とノイズ）
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -32,6 +32,7 @@ import { maxCapeLayers, type CapeLayer } from '@lib/capeLayers';
 import { COLOR_THRESHOLD_PRESETS } from '@lib/layerGenerator';
 import { rgbaToHex } from '../../types/editor';
 import { InlineNameInput } from './InlineNameInput';
+import { PanelSection } from './PanelSection';
 import { LayerSettingsDialog } from './LayerSettingsDialog';
 
 const SPLIT_OPTIONS = [
@@ -41,27 +42,24 @@ const SPLIT_OPTIONS = [
   { value: COLOR_THRESHOLD_PRESETS.veryLoose, label: 'とても緩め（大まかに分ける）' },
 ];
 
-function CapeLayerSettings({ layer, open, onOpenChange }: { layer: CapeLayer | null; open: boolean; onOpenChange: (open: boolean) => void }) {
+function CapeLayerSettings({ layer, onClose }: { layer: CapeLayer; onClose: () => void }) {
+  const { id } = layer;
   const scale = useCapeStore((s) => s.cape.scale);
-  const isPickingColor = useCapeStore((s) => layer !== null && s.colorPickLayerId === layer.id);
-  const { updateLayer, setBaseColor, applyNoise, resetNoise, startColorPick, commitEdit } = useCapeStore.getState();
-  // ノイズの粒の大きさ。既定は 1 マス（64×32 のときの 1 ピクセル）
-  const appliedGrain = layer?.noiseSettings.grain ?? scale;
+  const isPickingColor = useEditorStore((s) => s.layerColorPickTarget === id);
+  const { updateLayer, setBaseColor, applyNoise, resetNoise, commitEdit } = useCapeStore.getState();
+  // ノイズの粒の大きさ。既定は 1 マス（64×32 のときの 1 ピクセル）。元に戻すなどで変わったら合わせる
+  const appliedGrain = layer.noiseSettings.grain ?? scale;
   const [grain, setGrain] = useState(appliedGrain);
-  useEffect(() => {
-    if (open) setGrain(appliedGrain);
-  }, [open, layer?.id, appliedGrain]);
+  useEffect(() => setGrain(appliedGrain), [appliedGrain]);
 
-  const id = layer?.id ?? '';
   const grains = [...new Set([1, 2, 4, 8, 16, 32, 64].filter((n) => n < scale).concat(scale, scale * 2, grain))].sort((a, b) => a - b);
-  const isDirect = layer?.layerType === 'direct';
 
   return (
     <LayerSettingsDialog
-      open={open}
-      onOpenChange={(next) => {
+      open
+      onOpenChange={() => {
         commitEdit();
-        onOpenChange(next);
+        onClose();
       }}
       layer={layer}
       isPickingColor={isPickingColor}
@@ -69,7 +67,10 @@ function CapeLayerSettings({ layer, open, onOpenChange }: { layer: CapeLayer | n
       onTypeChange={(layerType) => updateLayer(id, { layerType })}
       onColorChange={(color) => setBaseColor(id, color, { commit: false })}
       onColorCommit={commitEdit}
-      onPickColor={() => startColorPick(id)}
+      onPickColor={() => {
+        commitEdit();
+        useEditorStore.getState().startLayerColorPick(id);
+      }}
       onOpacityChange={(opacity) => updateLayer(id, { opacity }, { commit: false })}
       onOpacityCommit={commitEdit}
       onApplyNoise={(noise) => applyNoise(id, { ...noise, grain })}
@@ -77,7 +78,7 @@ function CapeLayerSettings({ layer, open, onOpenChange }: { layer: CapeLayer | n
       noiseOptions={
         <div className="flex flex-col gap-2">
           <Label className="text-sm">粒の大きさ</Label>
-          <Select value={String(grain)} onValueChange={(v) => setGrain(Number(v))} disabled={isDirect}>
+          <Select value={String(grain)} onValueChange={(v) => setGrain(Number(v))} disabled={layer.layerType === 'direct'}>
             <SelectTrigger aria-label="ノイズの粒の大きさ">
               <SelectValue />
             </SelectTrigger>
@@ -95,7 +96,7 @@ function CapeLayerSettings({ layer, open, onOpenChange }: { layer: CapeLayer | n
   );
 }
 
-function CapeLayerItem({
+const CapeLayerItem = memo(function CapeLayerItem({
   layer,
   index,
   onOpenSettings,
@@ -103,18 +104,16 @@ function CapeLayerItem({
 }: {
   layer: CapeLayer;
   index: number;
-  onOpenSettings: () => void;
-  onOpenSplit: () => void;
+  onOpenSettings: (id: string) => void;
+  onOpenSplit: (id: string) => void;
 }) {
-  const layers = useCapeStore((s) => s.layers);
+  const hasBelow = useCapeStore((s) => index + 1 < s.layers.length);
+  const canMerge = useCapeStore((s) => layer.visible && s.layers[index + 1]?.visible === true);
   const isActive = useCapeStore((s) => s.activeLayerId === layer.id);
   const isFull = useCapeStore((s) => s.layers.length >= maxCapeLayers(s.cape.scale));
   const { setActiveLayer, updateLayer, moveLayer, duplicateLayer, deleteLayer, mergeDown } = useCapeStore.getState();
   const [isRenaming, setIsRenaming] = useState(false);
   const [dropPosition, setDropPosition] = useState<'before' | 'after' | null>(null);
-
-  const below = layers[index + 1];
-  const canMerge = below !== undefined && layer.visible && below.visible;
 
   return (
     <li
@@ -142,8 +141,8 @@ function CapeLayerItem({
         setDropPosition(null);
         if (!id || id === layer.id || !position) return;
         // 動かすレイヤーを除いた一覧での位置
-        const rest = layers.filter((l) => l.id !== id);
-        moveLayer(id, rest.indexOf(layer) + (position === 'after' ? 1 : 0));
+        const rest = useCapeStore.getState().layers.filter((l) => l.id !== id);
+        moveLayer(id, rest.findIndex((l) => l.id === layer.id) + (position === 'after' ? 1 : 0));
       }}
     >
       {dropPosition && (
@@ -191,7 +190,7 @@ function CapeLayerItem({
         className="h-6 w-6 shrink-0"
         aria-label={`「${layer.name}」のレイヤー設定`}
         title="レイヤー設定（単色・不透明度・ノイズ）"
-        onClick={onOpenSettings}
+        onClick={() => onOpenSettings(layer.id)}
       >
         <Settings2 className="h-3.5 w-3.5" />
       </Button>
@@ -206,7 +205,7 @@ function CapeLayerItem({
             <ArrowUp className="h-4 w-4" />
             手前へ
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={!below} onSelect={() => moveLayer(layer.id, index + 1)}>
+          <DropdownMenuItem disabled={!hasBelow} onSelect={() => moveLayer(layer.id, index + 1)}>
             <ArrowDown className="h-4 w-4" />
             奥へ
           </DropdownMenuItem>
@@ -219,7 +218,7 @@ function CapeLayerItem({
             <GitMerge className="h-4 w-4" />
             下のレイヤーに統合
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={isFull} onSelect={onOpenSplit}>
+          <DropdownMenuItem disabled={isFull} onSelect={() => onOpenSplit(layer.id)}>
             <Split className="h-4 w-4" />
             色で分割…
           </DropdownMenuItem>
@@ -232,7 +231,7 @@ function CapeLayerItem({
       </DropdownMenu>
     </li>
   );
-}
+});
 
 const DRAG_TYPE = 'application/x-skin-crafter-cape-layer';
 
@@ -251,11 +250,12 @@ export function CapeLayerList() {
     setSplitMessage(null);
   };
   const isFull = layers.length >= max;
+  const settingsLayer = layers.find((l) => l.id === settingsId);
 
   return (
-    <section className="flex flex-col gap-2 border-b border-border p-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-muted-foreground">レイヤー</h3>
+    <PanelSection
+      title="レイヤー"
+      action={
         <Button
           variant="ghost"
           size="sm"
@@ -266,7 +266,8 @@ export function CapeLayerList() {
           <Plus className="mr-1 h-3 w-3" />
           追加
         </Button>
-      </div>
+      }
+    >
       {isFull && (
         <p className="text-[11px] text-muted-foreground">この大きさのマントで使えるレイヤーは {max} 枚までです。</p>
       )}
@@ -279,18 +280,16 @@ export function CapeLayerList() {
               key={layer.id}
               layer={layer}
               index={index}
-              onOpenSettings={() => setSettingsId(layer.id)}
-              onOpenSplit={() => setSplitId(layer.id)}
+              onOpenSettings={setSettingsId}
+              onOpenSplit={setSplitId}
             />
           ))}
         </ul>
       )}
 
-      <CapeLayerSettings
-        layer={layers.find((l) => l.id === settingsId) ?? null}
-        open={settingsId !== null}
-        onOpenChange={(open) => !open && setSettingsId(null)}
-      />
+      {settingsLayer && (
+        <CapeLayerSettings key={settingsLayer.id} layer={settingsLayer} onClose={() => setSettingsId(null)} />
+      )}
 
       <Dialog open={splitId !== null} onOpenChange={(open) => !open && closeSplit()}>
         <DialogContent className="sm:max-w-[420px]">
@@ -324,6 +323,6 @@ export function CapeLayerList() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </PanelSection>
   );
 }

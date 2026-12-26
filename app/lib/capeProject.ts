@@ -54,8 +54,11 @@ export async function exportCapeProject(doc: CapeDocument): Promise<CapeProjectD
       k: isEmptyLayer(layer) ? null : await toDataUrl(await capeToPngBlob(layerTexture(layer, doc.scale))),
     });
   }
+  // レイヤーが 1 枚だけ（既定の状態）なら、合成した画像も同じなので作り直さない
+  const [only] = doc.layers;
+  const same = doc.layers.length === 1 && only.visible && only.opacity === 100 ? l[0].k : null;
   return {
-    k: await toDataUrl(await capeToPngBlob(composeDocument(doc))),
+    k: same ?? (await toDataUrl(await capeToPngBlob(composeDocument(doc)))),
     kl: { s: doc.scale, a: doc.layers.findIndex((layer) => layer.id === doc.activeLayerId), l },
   };
 }
@@ -77,7 +80,7 @@ export async function importCapeProject(data: CapeProjectData): Promise<CapeDocu
           layerType: l.t,
           baseColor: { r: l.b[0], g: l.b[1], b: l.b[2], a: l.b[3] },
           noiseSettings: { brightness: l.ns[0], hue: l.ns[1], material: l.ns[2] ?? undefined, grain: l.ns[3] ?? undefined },
-          ...(cape ? { data: cape.data } : {}),
+          data: cape?.data,
         })
       );
     }

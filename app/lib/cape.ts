@@ -118,13 +118,15 @@ export function scaleRect(rect: CapeRect, scale: number): CapeRect {
   return [rect[0] * scale, rect[1] * scale, rect[2] * scale, rect[3] * scale];
 }
 
-// 画像（または画像の一部）を置く位置。マントのピクセル座標
-export interface Placement {
+// マントのピクセル座標の矩形
+export interface Rect {
   x: number;
   y: number;
   width: number;
   height: number;
 }
+// 画像（または画像の一部）を置く位置
+export type Placement = Rect;
 
 // 画像を矩形の中に収まるように置く（縦横比を保ち、中央に寄せる）。cover なら矩形を覆う
 export function fitPlacement(
@@ -143,40 +145,6 @@ export function fitPlacement(
   const width = Math.max(1, Math.round(imageWidth * ratio));
   const height = Math.max(1, Math.round(imageHeight * ratio));
   return { x: rx + Math.round((rw - width) / 2), y: ry + Math.round((rh - height) / 2), width, height };
-}
-
-// src を dst に重ねる（Porter-Duff over。半透明も合成する）。clip の矩形の外は変えない
-export function compositeOver(
-  dst: CapeTexture,
-  src: Uint8ClampedArray,
-  clip: Placement = { x: 0, y: 0, width: dst.width, height: dst.height }
-): void {
-  const x0 = Math.max(0, clip.x);
-  const y0 = Math.max(0, clip.y);
-  const x1 = Math.min(dst.width, clip.x + clip.width);
-  const y1 = Math.min(dst.height, clip.y + clip.height);
-  const d = dst.data;
-  for (let y = y0; y < y1; y++) {
-    for (let x = x0; x < x1; x++) {
-      const i = (y * dst.width + x) * 4;
-      const sa = src[i + 3];
-      if (sa === 0) continue;
-      if (sa === 255) {
-        d[i] = src[i];
-        d[i + 1] = src[i + 1];
-        d[i + 2] = src[i + 2];
-        d[i + 3] = 255;
-        continue;
-      }
-      const fa = sa / 255;
-      const ba = d[i + 3] / 255;
-      const oa = fa + ba * (1 - fa);
-      for (let c = 0; c < 3; c++) {
-        d[i + c] = Math.round((src[i + c] * fa + d[i + c] * ba * (1 - fa)) / oa);
-      }
-      d[i + 3] = Math.round(oa * 255);
-    }
-  }
 }
 
 // PNG の先頭（IHDR）から幅と高さを読む。PNG でなければ null

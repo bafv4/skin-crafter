@@ -36,22 +36,11 @@ import {
   type FoundCape,
 } from '@lib/minecraftCapes';
 import { CapeHelpDialog } from './CapeHelpDialog';
+import { PanelSection } from './PanelSection';
 import { CapeLayerList } from './CapeLayerList';
 import { LOOKUP_PRIVACY_NOTE, fetchTexture, lookupErrorMessage, lookupPlayerTextures } from '@lib/playerTextures';
 
 const SCALE_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter((n) => n <= MAX_CAPE_SCALE);
-
-function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
-  return (
-    <section className="flex flex-col gap-2 border-b border-border p-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-muted-foreground">{title}</h3>
-        {action}
-      </div>
-      {children}
-    </section>
-  );
-}
 
 function ScaleSelect({ value, onChange, label }: { value: number; onChange: (v: number) => void; label: string }) {
   return (
@@ -342,7 +331,7 @@ export function CapePanel() {
 
       <CapeLayerList />
 
-      <Section title="マント">
+      <PanelSection title="マント">
         <p className="text-xs text-muted-foreground">
           {cape.width}×{cape.height}（基準 64×32 の {cape.scale} 倍）
         </p>
@@ -356,9 +345,9 @@ export function CapePanel() {
           <FilePlus className="mr-1.5 h-3.5 w-3.5" />
           新しいマント
         </Button>
-      </Section>
+      </PanelSection>
 
-      <Section title="画像">
+      <PanelSection title="画像">
         <Button variant="outline" size="sm" className="h-8 justify-start text-xs" onClick={() => capeInputRef.current?.click()}>
           <Upload className="mr-1.5 h-3.5 w-3.5" />
           マント画像を開く
@@ -371,9 +360,9 @@ export function CapePanel() {
           <Download className="mr-1.5 h-3.5 w-3.5" />
           PNG で保存
         </Button>
-      </Section>
+      </PanelSection>
 
-      <Section
+      <PanelSection
         title="Minecraft に反映"
         action={
           <Button variant="ghost" size="sm" className="h-6 px-1.5 text-[11px]" onClick={() => setHelpOpen(true)}>
@@ -464,7 +453,7 @@ export function CapePanel() {
           <Save className="mr-1.5 h-3.5 w-3.5" />
           Minecraft 用に保存{targetHash ? `（${shortHash(targetHash)}）` : ''}
         </Button>
-      </Section>
+      </PanelSection>
 
       {status && (
         <div className="sticky bottom-0 bg-card p-2">

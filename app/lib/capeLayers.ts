@@ -1,8 +1,8 @@
 // マントのレイヤー（合成・ノイズ・色ごとの分割）
 // スキンのレイヤー（64×64、RGBA の 2 次元配列）と違い、マントは最大 4096×2048 になるので、
 // レイヤーごとに RGBA を並べた Uint8ClampedArray を持つ。配列の先頭が手前。
-import type { LayerType, NoiseSettings, RGBA } from '../types/editor';
-import { capeSize, createCape, resizeCape, type CapeTexture } from './cape';
+import { generateId, type LayerType, type NoiseSettings, type RGBA } from '../types/editor';
+import { capeSize, createCape, resizeCape, type CapeTexture, type Rect } from './cape';
 import { applyMaterialNoise } from './materialNoise';
 
 // ノイズの設定。強さの符号は向き（スキンと同じ）。grain はノイズの粒の大きさ（マントのピクセル）
@@ -17,8 +17,6 @@ export interface CapeLayer {
   baseColor: RGBA;
   noiseSettings: CapeNoiseSettings;
   data: Uint8ClampedArray;
-  // ピクセルの版。data の中身が変わるたびに新しい値になる（変わったレイヤーだけを保存するため）
-  rev: number;
 }
 
 // マント 1 枚分のレイヤーの状態
@@ -27,8 +25,6 @@ export interface CapeDocument {
   layers: CapeLayer[];
   activeLayerId: string | null;
 }
-
-export type Rect = { x: number; y: number; width: number; height: number };
 
 // レイヤーの枚数と、ピクセルに使うメモリの上限（64 倍のマントは 1 枚 32MB）
 export const MAX_CAPE_LAYERS = 50;
@@ -39,30 +35,36 @@ export function maxCapeLayers(scale: number): number {
   return Math.min(MAX_CAPE_LAYERS, Math.floor(MAX_CAPE_LAYER_BYTES / (width * height * 4)));
 }
 
-let revCounter = 0;
-export const nextRev = () => ++revCounter;
-
-const randomId = () => Math.random().toString(36).slice(2, 11);
+// ピクセルの配列ごとの版。変わったレイヤーだけを保存するために使う。
+// 配列を直接書き換えたら touchPixels を呼ぶ（新しい配列には自動で新しい版が付く）
+const revisions = new WeakMap<Uint8ClampedArray, number>();
+let lastRevision = 0;
+export function touchPixels(data: Uint8ClampedArray): void {
+  revisions.set(data, ++lastRevision);
+}
+export function pixelsRevision(data: Uint8ClampedArray): number {
+  if (!revisions.has(data)) touchPixels(data);
+  return revisions.get(data)!;
+}
 
 export function createCapeLayer(scale: number, init: Partial<CapeLayer> = {}): CapeLayer {
   const { width, height } = capeSize(scale);
   return {
-    id: randomId(),
+    id: generateId(),
     name: 'レイヤー',
     visible: true,
     opacity: 100,
     layerType: 'direct',
     baseColor: { r: 128, g: 128, b: 128, a: 255 },
     noiseSettings: { brightness: 0, hue: 0 },
-    data: init.data ?? new Uint8ClampedArray(width * height * 4),
-    rev: nextRev(),
     ...init,
+    data: init.data ?? new Uint8ClampedArray(width * height * 4),
   };
 }
 
 // 1 枚の画像を、レイヤー 1 枚のマントにする
-export function documentFromCape(cape: CapeTexture, name = 'レイヤー 1'): CapeDocument {
-  const layer = createCapeLayer(cape.scale, { name, data: cape.data });
+export function documentFromCape(cape: CapeTexture): CapeDocument {
+  const layer = createCapeLayer(cape.scale, { name: 'レイヤー 1', data: cape.data });
   return { scale: cape.scale, layers: [layer], activeLayerId: layer.id };
 }
 
@@ -74,7 +76,6 @@ export function resizeLayers(layers: CapeLayer[], from: number, to: number): Cap
   return layers.map((layer) => ({
     ...layer,
     data: resizeCape(layerTexture(layer, from), to).data,
-    rev: nextRev(),
     noiseSettings: layer.noiseSettings.grain
       ? { ...layer.noiseSettings, grain: Math.max(1, Math.round((layer.noiseSettings.grain * to) / from)) }
       : layer.noiseSettings,
@@ -86,6 +87,8 @@ export function isEmptyLayer(layer: CapeLayer): boolean {
   return true;
 }
 
+const asWords = (data: Uint8ClampedArray) => new Uint32Array(data.buffer, data.byteOffset, data.length / 4);
+
 // 表示中のレイヤーを奥から順に重ね、target の rect の範囲だけを描き直す
 export function compositeLayers(target: CapeTexture, layers: readonly CapeLayer[], rect?: Rect): void {
   const x0 = Math.max(0, rect?.x ?? 0);
@@ -94,12 +97,15 @@ export function compositeLayers(target: CapeTexture, layers: readonly CapeLayer[
   const y1 = Math.min(target.height, rect ? rect.y + rect.height : target.height);
   if (x0 >= x1 || y0 >= y1) return;
   const d = target.data;
+  // そのまま写すピクセルは 4 バイトまとめて扱う
+  const d32 = asWords(d);
   for (let y = y0; y < y1; y++) d.fill(0, (y * target.width + x0) * 4, (y * target.width + x1) * 4);
 
   for (let li = layers.length - 1; li >= 0; li--) {
     const layer = layers[li];
     if (!layer.visible || layer.opacity <= 0) continue;
     const s = layer.data;
+    const s32 = asWords(s);
     const opacity = layer.opacity / 100;
     for (let y = y0; y < y1; y++) {
       const end = (y * target.width + x1) * 4;
@@ -108,9 +114,7 @@ export function compositeLayers(target: CapeTexture, layers: readonly CapeLayer[
         const sa = opacity === 1 ? s[i + 3] : Math.round(s[i + 3] * opacity);
         if (sa === 0) continue;
         if (sa === 255 || d[i + 3] === 0) {
-          d[i] = s[i];
-          d[i + 1] = s[i + 1];
-          d[i + 2] = s[i + 2];
+          d32[i >> 2] = s32[i >> 2];
           d[i + 3] = sa;
         } else {
           // 半透明どうしの重ね合わせ（Porter-Duff over）。丸めは Uint8ClampedArray に任せる
@@ -161,10 +165,23 @@ function recolor(data: Uint8ClampedArray, width: number, height: number, grain: 
   return maxX < 0 ? null : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
 }
 
-// 描かれているピクセルを 1 色にする
+// 描かれているピクセルを 1 色にする。塗った範囲を返す（基本色を選ぶ間くり返し呼ぶので、粒ごとの recolor より速い専用の処理）
 export function fillLayerColor(data: Uint8ClampedArray, scale: number, color: RGBA): Rect | null {
   const { width, height } = capeSize(scale);
-  return recolor(data, width, height, Math.max(1, scale), () => color);
+  const words = asWords(data);
+  const [word] = asWords(new Uint8ClampedArray([color.r, color.g, color.b, color.a]));
+  let minX = width, minY = height, maxX = -1, maxY = -1;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0, i = y * width; x < width; x++, i++) {
+      if (data[i * 4 + 3] === 0) continue;
+      words[i] = word;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      maxY = y;
+    }
+  }
+  return maxX < 0 ? null : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
 }
 
 // 粒が多いとき（高解像度で細かい粒）は、先に作った色から選ぶ。1 粒ずつ計算すると数秒かかるため
@@ -191,11 +208,6 @@ export function applyLayerNoise(
   if ((width / size) * (height / size) <= NOISE_SAMPLES * 4) return recolor(data, width, height, size, sample);
   const colors = Array.from({ length: NOISE_SAMPLES }, sample);
   return recolor(data, width, height, size, () => colors[Math.floor(Math.random() * NOISE_SAMPLES)]);
-}
-
-// 手前のレイヤーを奥のレイヤーに統合したピクセル（不透明度は焼き込む）
-export function mergeLayerData(front: CapeLayer, back: CapeLayer, scale: number): Uint8ClampedArray {
-  return composeDocument({ scale, layers: [{ ...front, visible: true }, { ...back, visible: true }] }).data;
 }
 
 // レイヤーを似た色ごとに分ける。多く使われている色から順に代表色を選び、残りは近い代表色に入れる。
