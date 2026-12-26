@@ -17,7 +17,7 @@ const REPOSITORY_URL = 'https://github.com/bafv4/skin-crafter';
 
 const FEATURES = [
   'レイヤーとグループで色を整理しながら描画（単色モード＋ノイズ / マルチカラーモード）',
-  'スキン画像（PNG）の読み込みと、似た色ごとのレイヤー自動生成・統合・分割',
+  'スキン画像（PNG）やプレイヤー名からの読み込みと、似た色ごとのレイヤー自動生成・統合・分割',
   'リアルタイム 3D プレビュー（Steve / Alex、パーツごとの表示切替）',
   '名前付きのカラーパレット',
   'マントの編集（64×32 の 1〜64 倍、画像の貼り付け、エリトラの確認、Minecraft への反映）',
@@ -86,7 +86,7 @@ export function AboutDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           <Section title="データの保存">
             <p className="text-muted-foreground">
               作業内容はこのブラウザ内（IndexedDB）に自動で保存され、サーバーには送信されません。ブラウザのサイトデータを削除すると消えるため、大切なスキンはプロジェクト（JSON）として書き出しておいてください。
-              ただし、マントの「プレイヤー名から探す」を使ったときは、入力したプレイヤー名が Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
+              ただし、プレイヤー名からスキン・マントを読み込んだときは、入力したプレイヤー名が Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
             </p>
           </Section>
 

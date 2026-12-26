@@ -1,4 +1,5 @@
 import { type RGBA, type Layer, SKIN_WIDTH, SKIN_HEIGHT } from '../types/editor';
+import { convertLegacySkin, isLegacySkinSize } from './legacySkin';
 
 // Cached offscreen canvas for scaled rendering
 let offscreenCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
@@ -292,7 +293,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
 }
 
 // Load skin from file
-export async function loadSkinFromFile(file: File): Promise<ImageData> {
+export async function loadSkinFromFile(file: Blob): Promise<ImageData> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -310,8 +311,11 @@ export async function loadSkinFromFile(file: File): Promise<ImageData> {
       }
 
       // Draw image scaled to 64x64 if necessary
-      ctx.drawImage(img, 0, 0, SKIN_WIDTH, SKIN_HEIGHT);
+      // 古い形式（64×32）は上半分に描き、左腕・左足などを補う（引き伸ばすと絵が崩れる）
+      const legacy = isLegacySkinSize(img.width, img.height);
+      ctx.drawImage(img, 0, 0, SKIN_WIDTH, legacy ? SKIN_HEIGHT / 2 : SKIN_HEIGHT);
       const imageData = ctx.getImageData(0, 0, SKIN_WIDTH, SKIN_HEIGHT);
+      if (legacy) convertLegacySkin(imageData.data);
 
       URL.revokeObjectURL(url);
       resolve(imageData);

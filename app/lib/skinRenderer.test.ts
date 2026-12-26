@@ -1062,6 +1062,17 @@ describe('loadSkinFromFile', () => {
     expect(canvases[0].context!.ops('drawImage').map((d) => d.args)).toEqual([[images[0], 0, 0, SKIN_WIDTH, SKIN_HEIGHT]]);
   });
 
+  it('古い形式（64x32）は引き伸ばさず上半分に描く（変換の中身は legacySkin.test.ts）', async () => {
+    const images = stubImage('load', { width: 64, height: 32 });
+    const canvases = installCanvasFactory({ withContext: true });
+    spyObjectUrls();
+
+    const result = await renderer.loadSkinFromFile(pngFile());
+
+    expect(canvases[0].context!.ops('drawImage').map((d) => d.args)).toEqual([[images[0], 0, 0, SKIN_WIDTH, SKIN_HEIGHT / 2]]);
+    expect(result.data).toHaveLength(SKIN_WIDTH * SKIN_HEIGHT * 4);
+  });
+
   it('画像の読み込みに失敗した場合は reject し、オブジェクト URL を解放する', async () => {
     stubImage('error');
     const canvases = installCanvasFactory({ withContext: true });

@@ -22,7 +22,6 @@ import {
   createCape,
   downscaleLosesDetail,
   parseTextureHash,
-  textureUrl,
 } from '@lib/cape';
 import { capeFromBlob, capeToPngBlob, imageSize, loadImageFromBlob } from '@lib/capeImage';
 import { downloadBlob } from '@lib/skinRenderer';
@@ -36,7 +35,7 @@ import {
   type FoundCape,
 } from '@lib/minecraftCapes';
 import { CapeHelpDialog } from './CapeHelpDialog';
-import { lookupErrorMessage, lookupPlayerTextures } from '@lib/playerTextures';
+import { LOOKUP_PRIVACY_NOTE, fetchTexture, lookupErrorMessage, lookupPlayerTextures } from '@lib/playerTextures';
 
 const SCALE_OPTIONS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].filter((n) => n <= MAX_CAPE_SCALE);
 
@@ -244,9 +243,7 @@ export function CapePanel() {
   const loadTexture = async (hash: string, loadedMessage: string) => {
     setTargetHash(hash);
     try {
-      const response = await fetch(textureUrl(hash));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const loaded = await capeFromBlob(await response.blob());
+      const loaded = await capeFromBlob(await fetchTexture(hash));
       if (!loaded) throw new Error('マント画像の大きさではありません');
       replaceCape(loaded);
       setStatus(loadedMessage);
@@ -405,7 +402,7 @@ export function CapePanel() {
             </Button>
           </div>
           <p className="text-[10px] text-muted-foreground">
-            プレイヤー名は、Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。
+            {LOOKUP_PRIVACY_NOTE}
           </p>
         </form>
 

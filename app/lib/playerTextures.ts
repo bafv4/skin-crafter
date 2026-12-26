@@ -8,6 +8,8 @@
 // - 200 と 404 は 60 秒キャッシュされる
 // プレイヤー名は中継（Vercel）と Mojang に送られる。
 
+import { textureUrl } from './cape';
+
 export const TEXTURE_LOOKUP_URL = 'https://mojang-relay-olive.vercel.app/api/textures';
 
 // 中継が受け付ける配信元。ほかの配信元（Vercel のプレビュー配備など）からの呼び出しは 403 になり、
@@ -100,6 +102,17 @@ export async function lookupPlayerTextures(
   if (response.status === 503) return { ok: false, error: 'rate_limited' };
   return { ok: false, error: 'upstream_error' };
 }
+
+// テクスチャの画像（PNG）を textures.minecraft.net から取る（こちらはブラウザから直接読める）
+export async function fetchTexture(hash: string): Promise<Blob> {
+  const response = await fetch(textureUrl(hash));
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.blob();
+}
+
+// 名前を入力する画面に添える説明
+export const LOOKUP_PRIVACY_NOTE =
+  'プレイヤー名は、Mojang への問い合わせを中継するサーバー（Vercel）と Mojang に送られます。';
 
 // 失敗したときに表示する文言
 export function lookupErrorMessage(error: LookupError, name: string): string {

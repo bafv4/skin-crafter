@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Moon, Sun, Download, Upload, RotateCcw, FileJson, PersonStanding, Image, Menu } from 'lucide-react';
+import { Moon, Sun, Download, Upload, RotateCcw, FileJson, PersonStanding, Image, Menu, UserSearch } from 'lucide-react';
 import { Button } from '@components/ui/button';
 import { ButtonGroup } from '@components/ui/button-group';
 import {
@@ -31,6 +31,7 @@ import { useCapeStore, resetCape } from '../../stores/capeStore';
 import { createCape } from '@lib/cape';
 import { capeFromBlob, capeToPngBlob } from '@lib/capeImage';
 import { AboutDialog } from './AboutDialog';
+import { PlayerSkinDialog } from './PlayerSkinDialog';
 import { useEditorStore } from '../../stores/editorStore';
 import { downloadBlob, downloadSkin, loadSkinFromFile } from '@lib/skinRenderer';
 import { useEffect, useRef } from 'react';
@@ -112,6 +113,7 @@ export function Header() {
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const [resetDialogOpen, setResetDialogOpen] = useState(false);
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [playerSkinOpen, setPlayerSkinOpen] = useState(false);
 
   // Apply theme to document
   useEffect(() => {
@@ -396,6 +398,7 @@ export function Header() {
           </button>
         </h1>
         <AboutDialog open={aboutOpen} onOpenChange={setAboutOpen} />
+        <PlayerSkinDialog open={playerSkinOpen} onOpenChange={setPlayerSkinOpen} />
 
         <div className="flex min-w-0 items-center gap-2">
           <input
@@ -493,6 +496,25 @@ export function Header() {
                 <p>{isCapeMode ? 'マントの PNG を読み込む' : 'PNGを読み込む'}</p>
               </TooltipContent>
             </Tooltip>
+            {/* マントは、マントのパネルにプレイヤー名の欄がある */}
+            {!isCapeMode && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-8 w-8"
+                    aria-label="プレイヤー名からスキンを読み込む"
+                    onClick={() => setPlayerSkinOpen(true)}
+                  >
+                    <UserSearch className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  <p>プレイヤー名からスキンを読み込む</p>
+                </TooltipContent>
+              </Tooltip>
+            )}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="outline" size="icon" className="h-8 w-8" onClick={handleExport}>
@@ -561,6 +583,12 @@ export function Header() {
                 <Upload className="h-4 w-4" />
                 {isCapeMode ? 'マントの PNG を読み込む' : 'PNGを読み込む'}
               </DropdownMenuItem>
+              {!isCapeMode && (
+                <DropdownMenuItem onSelect={() => setPlayerSkinOpen(true)}>
+                  <UserSearch className="h-4 w-4" />
+                  プレイヤー名から読み込む
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem onSelect={handleExport}>
                 <Download className="h-4 w-4" />
                 {isCapeMode ? 'マントを PNG で書き出す' : 'PNGを書き出す'}
